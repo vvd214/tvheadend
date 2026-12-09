@@ -17,8 +17,8 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 90
     env:
-      # Build this branch itself: upstream 80f4b3a4f with webui commits
-      # 0a9142f13 and 599b0bcf4 reverted.
+      # Build this branch itself: upstream 80f4b3a4f plus the webui fix for
+      # an empty locale (grids with a date column showed no rows).
       TVH_LITE_SOURCE_SHA: ${{ github.sha }}
       SDK_NAME: immortalwrt-sdk-23.05.6-ramips-mt7621_gcc-12.3.0_musl.Linux-x86_64.tar.xz
     steps:
@@ -190,6 +190,6 @@ jobs:
           else
             gh release create "$tag" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
               --title "Tvheadend IPTV Lite | ImmortalWrt 23.05.6 | mipsel_24kc" \
-              --notes "Upstream 80f4b3a4f with webui commits 0a9142f13 and 599b0bcf4 reverted. IPTV Lite for XY-C5 / MT7621: HTTP/UDP/M3U, HTSP, classic WebUI, XMLTV grabber v0.2 with configurable URL in Extra arguments. English UI, no transcoding, DVB, SAT-IP, HDHomeRun, Timeshift or SoftCAM. Install with opkg; retains tvheadend package name. Runtime on physical router not yet tested." \
+              --notes "Upstream 80f4b3a4f plus a WebUI fix: grids with a date column (Muxes, Services) showed no rows because the empty locale of a build with only en_GB made Date.toLocaleString() throw. IPTV Lite for XY-C5 / MT7621: HTTP/UDP/M3U, HTSP, classic WebUI, XMLTV grabber v0.2 with configurable URL in Extra arguments. English UI, no transcoding, DVB, SAT-IP, HDHomeRun, Timeshift or SoftCAM. Install with opkg; retains tvheadend package name. Runtime on physical router not yet tested." \
               --prerelease
           fi
