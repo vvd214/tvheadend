@@ -1,0 +1,61 @@
+#!/bin/sh
+
+DEFAULT_SOURCE="http://epg.io.vn/epg.xml"
+DESCRIPTION="Vietnamese_EPG"
+VERSION="0.2"
+
+show_usage() {
+	printf "Usage: %s [--description] [--version] [--capabilities] [SOURCE]\n" "$(basename "$0")" >&2
+}
+
+source=""
+
+while [ "$#" -gt 0 ]; do
+	case "$1" in
+		--description|-d)
+			printf "%s\n" "$DESCRIPTION"
+			exit 0
+			;;
+		--version|-v)
+			printf "%s\n" "$VERSION"
+			exit 0
+			;;
+		--capabilities|-c)
+			printf "baseline\n"
+			exit 0
+			;;
+		--)
+			shift
+			if [ "$#" -gt 0 ] && [ -z "$source" ]; then
+				source="$1"
+			fi
+			break
+			;;
+		-*)
+			printf "unknown option: %s\n" "$1" >&2
+			show_usage
+			exit 2
+			;;
+		*)
+			if [ -z "$source" ]; then
+				source="$1"
+			fi
+			;;
+	esac
+	shift
+done
+
+[ -n "$source" ] || source="$DEFAULT_SOURCE"
+
+case "$source" in
+	http://*|https://*)
+		exec curl -fsSL "$source"
+		;;
+	*)
+		if [ -f "$source" ]; then
+			exec cat "$source"
+		fi
+		printf "File not found: %s\n" "$source" >&2
+		exit 1
+		;;
+esac
