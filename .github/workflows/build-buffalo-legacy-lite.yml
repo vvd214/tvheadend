@@ -1,4 +1,4 @@
-name: Build Buffalo IPTV Legacy Lite (OpenWrt 19.07.9)
+name: Build Buffalo DVB-T2 + IPTV Lite en_US (OpenWrt 19.07.9)
 on:
   push:
     branches: [build/openwrt-19.07.9-buffalo-lite]
@@ -10,7 +10,7 @@ permissions:
   contents: write
 concurrency:
   group: buffalo-legacy-lite-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 jobs:
   build:
     runs-on: ubuntu-22.04
@@ -110,6 +110,13 @@ jobs:
           printf '<tv></tv>\n' > "$tmp"
           sh "$script" "$tmp" | cmp "$tmp" -
           rm "$tmp"
+      - name: Verify en_US locale and WebUI fallback patch
+        shell: bash
+        run: |
+          set -euo pipefail
+          grep -F 'LANGUAGES=en_US LANGUAGES-DOC=en_US' "$GITHUB_WORKSPACE/openwrt/buffalo-lite/Makefile"
+          grep -F 'tvheadend.toLocaleFormat = function()' "$GITHUB_WORKSPACE/openwrt/buffalo-lite/patches/020-webui-empty-locale-fallback.patch"
+          grep -F 'return lang || tvheadend.language || undefined;' "$GITHUB_WORKSPACE/openwrt/buffalo-lite/patches/020-webui-empty-locale-fallback.patch"
       - name: Compile IPK with matching dependencies
         shell: bash
         run: |
@@ -118,6 +125,7 @@ jobs:
           make -j2 package/compile V=s || make -j1 package/compile V=s
           config="$(find build_dir/target-* -path '*/tvheadend-*/.config.mk' -print -quit)"
           test -n "$config"
+          grep -Fx 'CONFIG_ATOMIC64 = no' "$config"
           for flag in IPTV LINUXDVB BUNDLE ZLIB PCRE2; do
             grep -E "^CONFIG_${flag}[[:space:]]*=[[:space:]]*yes$" "$config"
           done
@@ -179,6 +187,6 @@ jobs:
           else
             gh release create "$tag" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
               --title "Tvheadend Buffalo DVB-T2 + IPTV Lite | OpenWrt 19.07.9 | mips_24kc" \
-              --notes "Buffalo WZR-HP-AG300H / WZR-600DHP, AR7161, ar71xx/generic, MIPS big endian. Pinned OpenWrt upstream Tvheadend 2026-09-24 (547f8bfaec93), configurable Vietnamese_EPG v0.2. USB DVB-T/T2 (LinuxDVB) and IPTV enabled; manual DVB mux setup (no bundled scan tables). USB tuner kernel driver/firmware must already be installed or matched to the running kernel. No transcoding, SAT-IP or timeshift. Legacy OpenWrt/OpenSSL versions are unsupported; LAN only, physical router not tested. Back up config before upgrade." \
+              --notes "Buffalo en_US update: WebUI empty-locale fallback backported from ImmortalWrt branch commit b025ff73d972; OpenWrt SDK and pinned upstream unchanged. Buffalo WZR-HP-AG300H / WZR-600DHP, AR7161, ar71xx/generic, MIPS big endian. Pinned OpenWrt upstream Tvheadend 2026-09-24 (547f8bfaec93), configurable Vietnamese_EPG v0.2. USB DVB-T/T2 (LinuxDVB) and IPTV enabled; manual DVB mux setup (no bundled scan tables). USB tuner kernel driver/firmware must already be installed or matched to the running kernel. No transcoding, SAT-IP or timeshift. Legacy OpenWrt/OpenSSL versions are unsupported; LAN only, physical router not tested. Back up config before upgrade." \
               --prerelease
           fi

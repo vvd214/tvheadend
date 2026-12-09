@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=tvheadend
 PKG_VERSION:=2026-09-24
-PKG_RELEASE:=3
+PKG_RELEASE:=4
 PKG_LICENSE:=GPL-3.0
 PKG_LICENSE_FILES:=LICENSE.md
 PKG_BUILD_PARALLEL:=1
@@ -33,7 +33,7 @@ endef
 
 TARGET_CFLAGS := $(filter-out -O%,$(TARGET_CFLAGS)) -Os -ffunction-sections -fdata-sections
 TARGET_LDFLAGS += -Wl,--gc-sections
-MAKE_FLAGS += OS=Linux LANGUAGES=en_GB LANGUAGES-DOC=en_GB
+MAKE_FLAGS += OS=Linux LANGUAGES=en_US LANGUAGES-DOC=en_US
 CONFIGURE_VARS += PLATFORM=linux
 CONFIGURE_ARGS += \
 	--platform=linux --arch=$(ARCH) --python=python3 \
@@ -60,7 +60,7 @@ define Build/Prepare
 	mkdir -p $(PKG_BUILD_DIR)
 	git -C "$(TVH_LEGACY_SOURCE)" archive 547f8bfaec9307d3ba59370159df792295593f59 | tar -xf - -C $(PKG_BUILD_DIR)
 	$(call Build/Patch)
-	echo 'Tvheadend 4.3~20260924-openwrt3' > $(PKG_BUILD_DIR)/debian/changelog
+	echo 'Tvheadend 4.3~20260924-openwrt4' > $(PKG_BUILD_DIR)/debian/changelog
 	rm -rf $(PKG_BUILD_DIR)/src/webui/static/img/doc
 	sed -i -e '/^CFLAGS[[:space:]]*+=[[:space:]]*-g/ s/-g//' -e 's/-O2 -D_FORTIFY_SOURCE=2/-Os/' $(PKG_BUILD_DIR)/Makefile
 endef
