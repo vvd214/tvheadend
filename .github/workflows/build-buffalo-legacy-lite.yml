@@ -170,6 +170,62 @@ jobs:
           cd "$out"
           sha256sum ./*.ipk > SHA256SUMS
           printf 'Tvheadend: %s\nBuild recipe: %s\nSDK: %s\n' "$TVH_SOURCE_SHA" "$GITHUB_SHA" "$SDK_NAME" > source-commit.txt
+      - name: Collect OpenWrt 19.07.9 feed dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE/dist"
+          # tar and bzip2: config migration runs "tar -j", which BusyBox tar lacks.
+          python3 - package-control.txt tar bzip2 <<'PY'
+          import gzip, hashlib, sys, time, urllib.request
+          def fetch(url):
+              for attempt in range(3):
+                  try:
+                      return urllib.request.urlopen(url, timeout=60).read()
+                  except OSError:
+                      if attempt == 2:
+                          raise
+                      time.sleep(5)
+          root = "https://downloads.openwrt.org/releases/19.07.9"
+          feeds = [root + "/targets/ar71xx/generic/packages"] + [
+              root + "/packages/mips_24kc/" + f for f in ("base", "packages")]
+          skip = {"libc", "libgcc", "libgcc1"}
+          index, provides = {}, {}
+          for feed in feeds:
+              data = gzip.decompress(fetch(feed + "/Packages.gz")).decode()
+              for block in data.split("\n\n"):
+                  f = dict(l.split(": ", 1) for l in block.splitlines() if ": " in l and not l.startswith(" "))
+                  if "Package" in f:
+                      f["feed"] = feed
+                      index.setdefault(f["Package"], f)
+                      for v in f.get("Provides", "").split(","):
+                          if v.strip():
+                              provides.setdefault(v.strip().split(" ")[0], f["Package"])
+          def deps(text):
+              return [d.split("|")[0].strip().split(" ")[0] for d in text.split(",") if d.strip()]
+          control = dict(l.split(": ", 1) for l in open(sys.argv[1]).read().splitlines() if ": " in l)
+          todo, seen = deps(control["Depends"]) + sys.argv[2:], []
+          while todo:
+              name = todo.pop(0)
+              name = name if name in index else provides.get(name, name)
+              if name in skip or name in seen:
+                  continue
+              if name not in index:
+                  sys.exit("missing in 19.07.9 feeds: " + name)
+              seen.append(name)
+              todo += deps(index[name].get("Depends", ""))
+          with open("dependencies.txt", "w") as out:
+              for name in seen:
+                  f = index[name]
+                  blob = fetch(f["feed"] + "/" + f["Filename"])
+                  if hashlib.sha256(blob).hexdigest() != f["SHA256sum"]:
+                      sys.exit("checksum mismatch: " + f["Filename"])
+                  open(f["Filename"], "wb").write(blob)
+                  out.write("%s %s %s\n" % (name, f["Version"], f["Filename"]))
+          PY
+          cat dependencies.txt
+          for pkg in libpcre2 libffi libiconv-full2 tar bzip2; do grep -q "^$pkg " dependencies.txt; done
+          sha256sum ./*.ipk > SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
           name: tvheadend-buffalo-legacy-lite-openwrt-19.07.9-mips_24kc
@@ -187,6 +243,6 @@ jobs:
           else
             gh release create "$tag" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
               --title "Tvheadend Buffalo DVB-T2 + IPTV Lite | OpenWrt 19.07.9 | mips_24kc" \
-              --notes "Buffalo en_US update with upstream filesystem, rating-label and WebUI security backports: WebUI empty-locale fallback backported from ImmortalWrt branch commit b025ff73d972; OpenWrt SDK and pinned upstream unchanged. Buffalo WZR-HP-AG300H / WZR-600DHP, AR7161, ar71xx/generic, MIPS big endian. Pinned OpenWrt upstream Tvheadend 2026-09-24 (547f8bfaec93), configurable Vietnamese_EPG v0.2. USB DVB-T/T2 (LinuxDVB) and IPTV enabled; manual DVB mux setup (no bundled scan tables). USB tuner kernel driver/firmware must already be installed or matched to the running kernel. No transcoding, SAT-IP or timeshift. Legacy OpenWrt/OpenSSL versions are unsupported; Runs as root and listens on all addresses after initial LAN setup; restrict ports 9981/9982 with firewall. Physical router not tested. Back up config before upgrade." \
+              --notes "Buffalo en_US update with upstream filesystem, rating-label and WebUI security backports: WebUI empty-locale fallback backported from ImmortalWrt branch commit b025ff73d972; OpenWrt SDK and pinned upstream unchanged. Buffalo WZR-HP-AG300H / WZR-600DHP, AR7161, ar71xx/generic, MIPS big endian. Pinned OpenWrt upstream Tvheadend 2026-09-24 (547f8bfaec93), configurable Vietnamese_EPG v0.2. USB DVB-T/T2 (LinuxDVB) and IPTV enabled; manual DVB mux setup (no bundled scan tables). USB tuner kernel driver/firmware must already be installed or matched to the running kernel. No transcoding, SAT-IP or timeshift. Legacy OpenWrt/OpenSSL versions are unsupported; Runs as root and listens on all addresses after initial LAN setup; restrict ports 9981/9982 with firewall. Physical router not tested. Back up config before upgrade. Dependency IPKs from the OpenWrt 19.07.9 feeds are attached (see dependencies.txt), including tar and bzip2 for config migration; install everything with: opkg install ./*.ipk" \
               --prerelease
           fi
