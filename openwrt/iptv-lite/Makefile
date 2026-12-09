@@ -54,6 +54,9 @@ define Build/Prepare
 	git -C "$(TVH_LITE_SOURCE)" archive $(TVH_LITE_SOURCE_SHA) | tar -xf - -C $(PKG_BUILD_DIR)
 	echo 'Tvheadend $(TVH_LITE_VERSION)' > $(PKG_BUILD_DIR)/debian/changelog
 	rm -rf $(PKG_BUILD_DIR)/src/webui/static/img/doc
+	# MIPS32 lacks native 64-bit __sync operations; use upstream mutex fallback.
+	# musl time_t is also 64-bit on this target.
+	sed -i -e 's/^#if ENABLE_ATOMIC64/#if 0/' -e 's/^#if ENABLE_ATOMIC_TIME_T/#if 0/' $(PKG_BUILD_DIR)/src/atomic.h
 	# Keep SDK optimization and hardening flags instead of upstream debug/-O2.
 	sed -i -e '/^CFLAGS[[:space:]]*+=[[:space:]]*-g/d' -e 's/-O2 -D_FORTIFY_SOURCE=2//' $(PKG_BUILD_DIR)/Makefile
 endef
