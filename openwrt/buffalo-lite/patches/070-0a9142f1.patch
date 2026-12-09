@@ -210,6 +210,7 @@
 +            return typeof v === 'string' ? tvheadend.htmlEncode(v) : v;
          };
      };
+ 
 --- a/src/webui/static/app/tvheadend.js
 +++ b/src/webui/static/app/tvheadend.js
 @@ -347,19 +347,26 @@ tvheadend.contentTypeAction = {
@@ -249,3 +250,4 @@
 +    e = Ext.DomHelper.append(sl, s + '<pre>' + tvheadend.htmlEncode(msg) + '</pre></div>');
      e.scrollIntoView('systemlog');
  };
+ 
