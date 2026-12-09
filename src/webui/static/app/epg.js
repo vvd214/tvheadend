@@ -205,8 +205,7 @@ tvheadend.epgDetails = function(grid, index) {
       if (evEp && evEp.length) fields.push(evEp);
       var channelName = event.channelName;
       if (channelName && channelName.length) fields.push(channelName);
-      /* the title of a window is HTML as its body is */
-      return tvheadend.htmlEncode(fields.join(' - '));
+      return fields.join(' - ');
     }
 
     function getDialogContent(event) {
@@ -749,8 +748,7 @@ tvheadend.epg = function() {
     function renderInt(value, meta, record) {
         setMetaAttr(meta, record);
 
-        /* the rating label is a text */
-        return tvheadend.htmlEncode(value);
+        return '' + value;
     }
 
     var epgCm = new Ext.grid.ColumnModel({

@@ -327,16 +327,10 @@ tv.ui.ChannelList = Ext.extend(Ext.DataView, {
             singleSelect: true,
             tpl: new Ext.XTemplate(
                 '<tpl for=".">',
-                '<div class="tv-list-item" id="{uuid:this.text}">',
-                '<img src="{icon_public_url:this.text}" title="{name:this.text}">{name:this.text}',
+                '<div class="tv-list-item" id="{uuid}">',
+                '<img src="{icon_public_url}" title="{name}">{name}',
                 '</div>',
-                '</tpl>',
-                {
-                    /* a channel name is text (it comes from the broadcast) */
-                    text: function(v) {
-                        return v == null ? '' : Ext.util.Format.htmlEncode(String(v));
-                    }
-                }
+                '</tpl>'
             ),
 
             listeners: {
