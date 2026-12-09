@@ -1,0 +1,169 @@
+name: Build Tvheadend IPTV Lite for XY-C5
+on:
+  push:
+    branches: [build/immortalwrt-23.05.6-iptv-lite]
+    paths:
+      - '.github/workflows/build-iptv-lite-xy-c5.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: xy-c5-lite-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    env:
+      SDK_NAME: immortalwrt-sdk-23.05.6-ramips-mt7621_gcc-12.3.0_musl.Linux-x86_64.tar.xz
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install build prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang flex bison g++ gawk gcc-multilib g++-multilib gettext git libncurses5-dev libssl-dev python3 python3-distutils python3-setuptools python3-requests rsync unzip zlib1g-dev file wget curl xz-utils swig ccache libelf-dev libzstd-dev
+      - name: Download and verify exact SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/xy-c5-sdk"
+          cd "$RUNNER_TEMP/xy-c5-sdk"
+          for root in https://downloads.immortalwrt.org https://mirrors.zju.edu.cn/immortalwrt https://mirrors.ustc.edu.cn/immortalwrt; do
+            url="$root/releases/23.05.6/targets/ramips/mt7621"
+            if curl -fL --retry 2 --connect-timeout 20 "$url/sha256sums" -o sha256sums &&
+               awk -v f="$SDK_NAME" '$2 == f || $2 == "*"f {print}' sha256sums > sdk.sha256 &&
+               test -s sdk.sha256 &&
+               curl -fL --retry 2 --connect-timeout 20 "$url/$SDK_NAME" -o "$SDK_NAME" &&
+               sha256sum -c sdk.sha256; then
+              break
+            fi
+            rm -f "$SDK_NAME" sdk.sha256
+          done
+          test -s "$SDK_NAME"
+          sha256sum -c sdk.sha256
+          tar -xJf "$SDK_NAME" --strip-components=1
+          rm "$SDK_NAME"
+      - name: Restore matching SDK package recipes
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/xy-c5-sdk"
+          core="$RUNNER_TEMP/immortalwrt-core"
+          git clone --depth 1 --filter=blob:none --sparse --branch v23.05.6 https://github.com/immortalwrt/immortalwrt.git "$core"
+          git -C "$core" sparse-checkout set package/libs package/system/ca-certificates
+          mkdir -p package/libs package/system
+          rsync -a --ignore-existing "$core/package/libs/" package/libs/
+          rsync -a --ignore-existing "$core/package/system/ca-certificates/" package/system/ca-certificates/
+          for pkg in openssl zlib pcre2 libiconv-full; do
+            test -f "package/libs/$pkg/Makefile"
+          done
+          printf '%s\n' 'src-git packages https://github.com/immortalwrt/packages.git^668eee47c1588bfd79172c53e03ba807e5c91c22' > feeds.conf
+          ./scripts/feeds update packages
+          ./scripts/feeds install curl
+          # Install local recipe after feed installation to avoid duplicate tvheadend packages.
+          mkdir -p package/tvheadend
+          cp -a "$GITHUB_WORKSPACE/openwrt/iptv-lite/." package/tvheadend/
+          version="$(git -C "$GITHUB_WORKSPACE" show -s --format=%cs "$GITHUB_SHA")-$(printf %.12s "$GITHUB_SHA")-lite"
+          echo "TVH_LITE_VERSION=$version" >> "$GITHUB_ENV"
+          echo "TVH_LITE_SOURCE=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+          export TVH_LITE_VERSION="$version" TVH_LITE_SOURCE="$GITHUB_WORKSPACE"
+          cat >> .config <<'CONFIG'
+          CONFIG_PACKAGE_tvheadend=m
+          CONFIG_PACKAGE_libopenssl=m
+          CONFIG_PACKAGE_zlib=m
+          CONFIG_PACKAGE_libpcre2=m
+          CONFIG_PACKAGE_curl=m
+          CONFIG_PACKAGE_ca-bundle=m
+          CONFIG_LIBCURL_OPENSSL=y
+          CONFIG
+          make defconfig
+          grep -E '^CONFIG_PACKAGE_(tvheadend|libopenssl|zlib|libpcre2|curl|ca-bundle)=[my]$' .config
+          for pkg in tvheadend libopenssl zlib libpcre2 curl ca-bundle; do
+            grep -Eq "^CONFIG_PACKAGE_${pkg}=[my]$" .config
+          done
+      - name: Test packaged XMLTV grabber
+        shell: bash
+        run: |
+          set -euo pipefail
+          script="$GITHUB_WORKSPACE/openwrt/iptv-lite/files/tv_grab_file"
+          sh -n "$script"
+          test "$(sh "$script" --description)" = Vietnamese_EPG
+          test "$(sh "$script" --version)" = 0.2
+          test "$(sh "$script" --capabilities)" = baseline
+          tmp="$(mktemp)"
+          printf '<tv></tv>\n' > "$tmp"
+          sh "$script" "$tmp" | cmp "$tmp" -
+          rm "$tmp"
+          sh -n "$GITHUB_WORKSPACE/openwrt/iptv-lite/files/tvheadend.init"
+      - name: Build IPK
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/xy-c5-sdk"
+          make -j2 package/libs/zlib/compile V=s
+          make -j2 package/libs/openssl/compile V=s
+          make -j2 package/libs/pcre2/compile V=s
+          make -j2 package/tvheadend/compile V=s || make -j1 package/tvheadend/compile V=s
+          config="$(find build_dir/target-* -path '*/tvheadend-*/.config.mk' -print -quit)"
+          test -n "$config"
+          for flag in IPTV BUNDLE ZLIB PCRE2; do grep -x "CONFIG_${flag}=yes" "$config" || grep -x "CONFIG_${flag} = yes" "$config"; done
+          for flag in LINUXDVB DVBSCAN SATIP_SERVER SATIP_CLIENT HDHOMERUN_CLIENT HDHOMERUN_SERVER TIMESHIFT TSFILE LIBAV FFMPEG_STATIC VUE_BUILD VUE_CACHE TRACE AVAHI TVHCSA; do
+            grep -x "CONFIG_${flag} = no" "$config"
+          done
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          cp "$config" "$GITHUB_WORKSPACE/dist/build-config.txt"
+      - name: Validate and collect IPK
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/xy-c5-sdk"
+          mapfile -t ipks < <(find bin/packages/mipsel_24kc -type f -name 'tvheadend_*_mipsel_24kc.ipk')
+          test "${#ipks[@]}" -eq 1
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          out="$GITHUB_WORKSPACE/dist"
+          cp "${ipks[0]}" "$out/"
+          tmp="$(mktemp -d)"
+          # OpenWrt IPKs contain control.tar.gz and data.tar.gz.
+          tar -xf "${ipks[0]}" -C "$tmp"
+          mkdir "$tmp/control" "$tmp/data"
+          tar -xf "$tmp/control.tar.gz" -C "$tmp/control"
+          tar -xf "$tmp/data.tar.gz" -C "$tmp/data"
+          cat "$tmp/control/control" | tee "$out/package-control.txt"
+          grep -x 'Architecture: mipsel_24kc' "$tmp/control/control"
+          test -x "$tmp/data/usr/bin/tvheadend"
+          test -x "$tmp/data/etc/init.d/tvheadend"
+          test -x "$tmp/data/usr/bin/tv_grab_file"
+          cmp "$tmp/data/usr/bin/tv_grab_file" "$GITHUB_WORKSPACE/openwrt/iptv-lite/files/tv_grab_file"
+          wc -c "$tmp/data/usr/bin/tvheadend" "$out/"*.ipk | tee "$out/sizes.txt"
+          readelf -h "$tmp/data/usr/bin/tvheadend" | tee "$out/elf-header.txt"
+          grep -q 'little endian' "$out/elf-header.txt"
+          grep -q 'MIPS' "$out/elf-header.txt"
+          grep -q 'ELF32' "$out/elf-header.txt"
+          readelf -d "$tmp/data/usr/bin/tvheadend" > "$out/elf-dynamic.txt"
+          rm -rf "$tmp"
+          cd "$out"
+          sha256sum ./*.ipk > SHA256SUMS
+          printf '%s\n' "$GITHUB_SHA" > source-commit.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tvheadend-iptv-lite-immortalwrt-23.05.6-mipsel_24kc
+          path: dist/
+          if-no-files-found: error
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="xy-c5-lite-23.05.6-$(printf %.12s "$GITHUB_SHA")"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$tag" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$tag" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --title "Tvheadend IPTV Lite | ImmortalWrt 23.05.6 | mipsel_24kc" \
+              --notes "IPTV Lite for XY-C5 / MT7621: HTTP/UDP/M3U, HTSP, classic WebUI, XMLTV grabber v0.2 with configurable URL in Extra arguments. English UI, no transcoding, DVB, SAT-IP, HDHomeRun, Timeshift or SoftCAM. Install with opkg; retains tvheadend package name. Runtime on physical router not yet tested." \
+              --prerelease
+          fi
