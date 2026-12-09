@@ -70,6 +70,8 @@ jobs:
           echo "TVH_LITE_VERSION=$version" >> "$GITHUB_ENV"
           echo "TVH_LITE_SOURCE=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
           export TVH_LITE_VERSION="$version" TVH_LITE_SOURCE="$GITHUB_WORKSPACE"
+          # Remove SDK defaults before setting explicit OpenSSL options.
+          sed -i -E '/^(# )?CONFIG_(OPENSSL_ENGINE[^ =]*|PACKAGE_libopenssl-devcrypto|PACKAGE_libopenssl-afalg|PACKAGE_libopenssl-padlock|PACKAGE_kmod-cryptodev)(=| is not set)/d' .config
           cat >> .config <<'CONFIG'
           CONFIG_PACKAGE_tvheadend=m
           CONFIG_PACKAGE_libopenssl=m
@@ -78,8 +80,104 @@ jobs:
           CONFIG_PACKAGE_curl=m
           CONFIG_PACKAGE_ca-bundle=m
           CONFIG_LIBCURL_OPENSSL=y
+          # CONFIG_OPENSSL_ENGINE is not set
+          # CONFIG_OPENSSL_ENGINE_BUILTIN is not set
+          # CONFIG_OPENSSL_ENGINE_BUILTIN_DEVCRYPTO is not set
+          # CONFIG_OPENSSL_ENGINE_BUILTIN_AFALG is not set
+          # CONFIG_PACKAGE_libopenssl-devcrypto is not set
+          # CONFIG_PACKAGE_libopenssl-afalg is not set
+          # CONFIG_PACKAGE_kmod-cryptodev is not set
           CONFIG
           make defconfig
+          grep -qx '# CONFIG_OPENSSL_ENGINE is not set' .config
+          if grep -Eq '^CONFIG_OPENSSL_ENGINE[^=]*=y          grep -E '^CONFIG_PACKAGE_(tvheadend|libopenssl|zlib|libpcre2|curl|ca-bundle)=[my]$' .config
+          for pkg in tvheadend libopenssl zlib libpcre2 curl ca-bundle; do
+            grep -Eq "^CONFIG_PACKAGE_${pkg}=[my]$" .config
+          done
+      - name: Test packaged XMLTV grabber
+        shell: bash
+        run: |
+          set -euo pipefail
+          script="$GITHUB_WORKSPACE/openwrt/iptv-lite/files/tv_grab_file"
+          sh -n "$script"
+          test "$(sh "$script" --description)" = Vietnamese_EPG
+          test "$(sh "$script" --version)" = 0.2
+          test "$(sh "$script" --capabilities)" = baseline
+          tmp="$(mktemp)"
+          printf '<tv></tv>\n' > "$tmp"
+          sh "$script" "$tmp" | cmp "$tmp" -
+          rm "$tmp"
+          sh -n "$GITHUB_WORKSPACE/openwrt/iptv-lite/files/tvheadend.init"
+      - name: Build IPK
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/xy-c5-sdk"
+          make -j2 package/libs/zlib/compile V=s
+          make -j2 package/libs/openssl/compile V=s
+          make -j2 package/libs/pcre2/compile V=s
+          make -j2 package/tvheadend/compile V=s || make -j1 package/tvheadend/compile V=s
+          config="$(find build_dir/target-* -path '*/tvheadend-*/.config.mk' -print -quit)"
+          test -n "$config"
+          for flag in IPTV BUNDLE ZLIB PCRE2; do grep -x "CONFIG_${flag}=yes" "$config" || grep -x "CONFIG_${flag} = yes" "$config"; done
+          for flag in LINUXDVB DVBSCAN SATIP_SERVER SATIP_CLIENT HDHOMERUN_CLIENT HDHOMERUN_SERVER TIMESHIFT TSFILE LIBAV FFMPEG_STATIC VUE_BUILD VUE_CACHE TRACE AVAHI TVHCSA; do
+            grep -x "CONFIG_${flag} = no" "$config"
+          done
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          cp "$config" "$GITHUB_WORKSPACE/dist/build-config.txt"
+      - name: Validate and collect IPK
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/xy-c5-sdk"
+          mapfile -t ipks < <(find bin/packages/mipsel_24kc -type f -name 'tvheadend_*_mipsel_24kc.ipk')
+          test "${#ipks[@]}" -eq 1
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          out="$GITHUB_WORKSPACE/dist"
+          cp "${ipks[0]}" "$out/"
+          tmp="$(mktemp -d)"
+          # OpenWrt IPKs contain control.tar.gz and data.tar.gz.
+          tar -xf "${ipks[0]}" -C "$tmp"
+          mkdir "$tmp/control" "$tmp/data"
+          tar -xf "$tmp/control.tar.gz" -C "$tmp/control"
+          tar -xf "$tmp/data.tar.gz" -C "$tmp/data"
+          cat "$tmp/control/control" | tee "$out/package-control.txt"
+          grep -x 'Architecture: mipsel_24kc' "$tmp/control/control"
+          test -x "$tmp/data/usr/bin/tvheadend"
+          test -x "$tmp/data/etc/init.d/tvheadend"
+          test -x "$tmp/data/usr/bin/tv_grab_file"
+          cmp "$tmp/data/usr/bin/tv_grab_file" "$GITHUB_WORKSPACE/openwrt/iptv-lite/files/tv_grab_file"
+          wc -c "$tmp/data/usr/bin/tvheadend" "$out/"*.ipk | tee "$out/sizes.txt"
+          readelf -h "$tmp/data/usr/bin/tvheadend" | tee "$out/elf-header.txt"
+          grep -q 'little endian' "$out/elf-header.txt"
+          grep -q 'MIPS' "$out/elf-header.txt"
+          grep -q 'ELF32' "$out/elf-header.txt"
+          readelf -d "$tmp/data/usr/bin/tvheadend" > "$out/elf-dynamic.txt"
+          rm -rf "$tmp"
+          cd "$out"
+          sha256sum ./*.ipk > SHA256SUMS
+          printf '%s\n' "$GITHUB_SHA" > source-commit.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tvheadend-iptv-lite-immortalwrt-23.05.6-mipsel_24kc
+          path: dist/
+          if-no-files-found: error
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="xy-c5-lite-23.05.6-$(printf %.12s "$GITHUB_SHA")"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$tag" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$tag" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --title "Tvheadend IPTV Lite | ImmortalWrt 23.05.6 | mipsel_24kc" \
+              --notes "IPTV Lite for XY-C5 / MT7621: HTTP/UDP/M3U, HTSP, classic WebUI, XMLTV grabber v0.2 with configurable URL in Extra arguments. English UI, no transcoding, DVB, SAT-IP, HDHomeRun, Timeshift or SoftCAM. Install with opkg; retains tvheadend package name. Runtime on physical router not yet tested." \
+              --prerelease
+          fi
+ .config; then echo 'Unexpected OpenSSL engine enabled'; exit 1; fi
           grep -E '^CONFIG_PACKAGE_(tvheadend|libopenssl|zlib|libpcre2|curl|ca-bundle)=[my]$' .config
           for pkg in tvheadend libopenssl zlib libpcre2 curl ca-bundle; do
             grep -Eq "^CONFIG_PACKAGE_${pkg}=[my]$" .config
