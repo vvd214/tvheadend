@@ -13,6 +13,7 @@
 +  __sync_fetch_and_sub(&value, 1);
 +  __sync_add_and_fetch(&value, 1);
 +  return (int)__sync_lock_test_and_set(&value, 0);
- }'
+-}'
++}' || disable atomic64
  
  check_cc_snippet atomic_time_t '#include <stdint.h>
