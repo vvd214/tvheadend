@@ -134,8 +134,8 @@ jobs:
           make -j2 "${engine_off[@]}" CONFIG_AUTOREMOVE= package/tvheadend/compile V=s || make -j1 "${engine_off[@]}" CONFIG_AUTOREMOVE= package/tvheadend/compile V=s
           config="$(find build_dir/target-* -path '*/tvheadend-*/.config.mk' -print -quit)"
           test -n "$config"
-          for flag in IPTV BUNDLE ZLIB PCRE2; do grep -x "CONFIG_${flag}=yes" "$config" || grep -x "CONFIG_${flag} = yes" "$config"; done
-          for flag in LINUXDVB DVBSCAN SATIP_SERVER SATIP_CLIENT HDHOMERUN_CLIENT HDHOMERUN_SERVER TIMESHIFT TSFILE LIBAV FFMPEG_STATIC VUE_BUILD VUE_CACHE TRACE AVAHI TVHCSA; do
+          for flag in IPTV LINUXDVB MPEGTS_DVB BUNDLE ZLIB PCRE2; do grep -x "CONFIG_${flag}=yes" "$config" || grep -x "CONFIG_${flag} = yes" "$config"; done
+          for flag in DVBSCAN SATIP_SERVER SATIP_CLIENT HDHOMERUN_CLIENT HDHOMERUN_SERVER TIMESHIFT TSFILE LIBAV FFMPEG_STATIC VUE_BUILD VUE_CACHE TRACE AVAHI TVHCSA; do
             grep -x "CONFIG_${flag} = no" "$config"
           done
           mkdir -p "$GITHUB_WORKSPACE/dist"
@@ -189,7 +189,7 @@ jobs:
             gh release upload "$tag" dist/* --repo "$GITHUB_REPOSITORY" --clobber
           else
             gh release create "$tag" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-              --title "Tvheadend IPTV Lite | ImmortalWrt 23.05.6 | mipsel_24kc" \
-              --notes "Upstream 80f4b3a4f plus a WebUI fix: grids with a date column (Muxes, Services) showed no rows because the empty locale of a build with only en_GB made Date.toLocaleString() throw. IPTV Lite for XY-C5 / MT7621: HTTP/UDP/M3U, HTSP, classic WebUI, XMLTV grabber v0.2 with configurable URL in Extra arguments. English UI, no transcoding, DVB, SAT-IP, HDHomeRun, Timeshift or SoftCAM. Install with opkg; retains tvheadend package name. Runtime on physical router not yet tested." \
+              --title "Tvheadend IPTV + DVB-T2 Lite | ImmortalWrt 23.05.6 | mipsel_24kc" \
+              --notes "Upstream 80f4b3a4f plus a WebUI fix: grids with a date column (Muxes, Services) showed no rows because the empty locale of a build with only en_GB made Date.toLocaleString() throw. IPTV + DVB-T2 Lite for XY-C5 / MT7621: USB LinuxDVB (DVB-T/T2, needs the stick's kernel driver), HTTP/UDP/M3U, HTSP, classic WebUI, XMLTV grabber v0.2 with configurable URL in Extra arguments. English (en_US) UI, no transcoding, DVB scan tables, SAT-IP, HDHomeRun, Timeshift or SoftCAM. Install with opkg; retains tvheadend package name. Runtime on physical router not yet tested." \
               --prerelease
           fi

@@ -14,25 +14,25 @@ include $(INCLUDE_DIR)/nls.mk
 define Package/tvheadend
   SECTION:=multimedia
   CATEGORY:=Multimedia
-  TITLE:=Tvheadend IPTV Lite for XY-C5
+  TITLE:=Tvheadend IPTV + DVB-T2 Lite for XY-C5
   URL:=https://github.com/vvd214/tvheadend
   USERID:=tvheadend:dvb
   DEPENDS:=+librt +libopenssl +zlib +libpcre2 +curl +ca-bundle $(ICONV_DEPENDS)
 endef
 
 define Package/tvheadend/description
-  IPTV HTTP/UDP, M3U networks, HTTP streaming, HTSP, XMLTV and classic WebUI.
-  No transcoding, DVB tuners, SAT-IP, HDHomeRun, timeshift or SoftCAM.
+  USB LinuxDVB (DVB-T/T2), IPTV HTTP/UDP, M3U networks, HTTP streaming, HTSP,
+  XMLTV and classic WebUI. No transcoding, SAT-IP, HDHomeRun, timeshift or SoftCAM.
 endef
 
 TARGET_CFLAGS := $(filter-out -O%,$(TARGET_CFLAGS)) -Os -ffunction-sections -fdata-sections
 TARGET_LDFLAGS += -Wl,--gc-sections
-MAKE_FLAGS += OS=Linux LANGUAGES=en_GB
+MAKE_FLAGS += OS=Linux LANGUAGES=en_US
 CONFIGURE_VARS += PLATFORM=linux
 CONFIGURE_ARGS += \
 	--platform=linux --arch=$(ARCH) --python=python3 \
 	--disable-ccache --enable-iptv --enable-bundle --enable-zlib \
-	--enable-pcre2 --disable-pcre --disable-linuxdvb --disable-dvbscan \
+	--enable-pcre2 --disable-pcre --enable-linuxdvb --disable-dvbscan \
 	--disable-ddci --disable-satip_server --disable-satip_client \
 	--disable-hdhomerun_client --disable-hdhomerun_server --disable-hdhomerun_static \
 	--disable-timeshift --disable-tsfile --disable-cardclient \
