@@ -1,7 +1,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=tvheadend
-PKG_VERSION:=2023-06-05
+PKG_VERSION:=2026-09-24
 PKG_RELEASE:=2
 PKG_LICENSE:=GPL-3.0
 PKG_LICENSE_FILES:=LICENSE.md
@@ -10,7 +10,12 @@ PKG_BUILD_FLAGS:=no-mips16
 PKG_USE_MIPS16:=0
 
 include $(INCLUDE_DIR)/package.mk
-include $(INCLUDE_DIR)/nls.mk
+# GNU iconv is required for upstream transliteration and filename handling.
+# Do not use the musl iconv stub on this older SDK.
+ICONV_FULL_PREFIX:=$(STAGING_DIR)/usr/lib/libiconv-full
+TARGET_CPPFLAGS += -I$(ICONV_FULL_PREFIX)/include
+TARGET_CFLAGS += -I$(ICONV_FULL_PREFIX)/include
+TARGET_LDFLAGS += -L$(ICONV_FULL_PREFIX)/lib -Wl,-rpath-link=$(ICONV_FULL_PREFIX)/lib
 
 define Package/tvheadend
   SECTION:=multimedia
@@ -18,12 +23,12 @@ define Package/tvheadend
   TITLE:=Tvheadend IPTV Legacy Lite (Buffalo / OpenWrt 19.07.9)
   URL:=https://github.com/vvd214/tvheadend
   USERID:=tvheadend:dvb
-  DEPENDS:=+librt +libopenssl +libpcre2 +zlib +curl +ca-bundle $(ICONV_DEPENDS)
+  DEPENDS:=+librt +libopenssl +libpcre2 +libffi +libiconv-full +zlib +curl +ca-bundle
 endef
 
 define Package/tvheadend/description
   IPTV, M3U, HTTP streaming, HTSP, classic WebUI and XMLTV.
-  Legacy source pinned to 003fd92707531bdf7ad1753ab028db8748ac5ab8.
+  OpenWrt upstream package snapshot pinned to 547f8bfaec9307d3ba59370159df792295593f59.
 endef
 
 TARGET_CFLAGS := $(filter-out -O%,$(TARGET_CFLAGS)) -Os -ffunction-sections -fdata-sections
@@ -35,8 +40,8 @@ CONFIGURE_ARGS += \
 	--disable-ccache --enable-iptv --enable-bundle --enable-zlib \
 	--enable-pcre2 --disable-pcre --disable-linuxdvb --disable-dvbscan \
 	--disable-ddci --disable-satip_server --disable-satip_client \
-	--disable-hdhomerun_client --disable-hdhomerun_static \
-	--disable-timeshift --disable-tsfile --disable-cardclient \
+	--disable-hdhomerun_client --disable-hdhomerun_server --disable-hdhomerun_static \
+	--disable-timeshift --disable-cardclient \
 	--disable-cwc --disable-cccam --disable-capmt --disable-constcw \
 	--disable-tvhcsa --disable-dvbcsa --disable-avahi --disable-trace \
 	--disable-dbus_1 --disable-libsystemd_daemon \
@@ -45,7 +50,7 @@ CONFIGURE_ARGS += \
 	--disable-libtheora --disable-libtheora_static --disable-libvorbis --disable-libvorbis_static \
 	--disable-libfdkaac --disable-libfdkaac_static --disable-libopus --disable-libopus_static \
 	--disable-vaapi --disable-nvenc --disable-pcloud_cache \
-	--disable-execinfo --disable-uriparser --nowerror
+	--disable-vue_build --disable-vue_cache --disable-execinfo --disable-uriparser --nowerror
 
 ifeq ($(CONFIG_PKG_ASLR_PIE_NONE),y)
 CONFIGURE_ARGS += --disable-pie
@@ -53,9 +58,9 @@ endif
 
 define Build/Prepare
 	mkdir -p $(PKG_BUILD_DIR)
-	git -C "$(TVH_LEGACY_SOURCE)" archive 003fd92707531bdf7ad1753ab028db8748ac5ab8 | tar -xf - -C $(PKG_BUILD_DIR)
+	git -C "$(TVH_LEGACY_SOURCE)" archive 547f8bfaec9307d3ba59370159df792295593f59 | tar -xf - -C $(PKG_BUILD_DIR)
 	$(call Build/Patch)
-	echo 'Tvheadend 4.3~20230605-openwrt2' > $(PKG_BUILD_DIR)/debian/changelog
+	echo 'Tvheadend 4.3~20260924-openwrt2' > $(PKG_BUILD_DIR)/debian/changelog
 	rm -rf $(PKG_BUILD_DIR)/src/webui/static/img/doc
 	sed -i -e '/^CFLAGS[[:space:]]*+=[[:space:]]*-g$$/d' -e 's/-O2 -D_FORTIFY_SOURCE=2/-Os/' $(PKG_BUILD_DIR)/Makefile
 endef

@@ -10,7 +10,7 @@ permissions:
   contents: write
 concurrency:
   group: buffalo-legacy-lite-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 jobs:
   build:
     runs-on: ubuntu-22.04
@@ -18,7 +18,7 @@ jobs:
     env:
       SDK_NAME: openwrt-sdk-19.07.9-ar71xx-generic_gcc-7.5.0_musl.Linux-x86_64.tar.xz
       SDK_SHA: e95f90fa7f3d19b0ad5351abe9e6becfc7ab29d0be0aaa3237a7a6834dc98992
-      TVH_SOURCE_SHA: 003fd92707531bdf7ad1753ab028db8748ac5ab8
+      TVH_SOURCE_SHA: 547f8bfaec9307d3ba59370159df792295593f59
       PACKAGES_SHA: 8129d30e3653d84f28b3c6c8f4e37163e602f544
     steps:
       - uses: actions/checkout@v4
@@ -71,7 +71,7 @@ jobs:
           cd "$SDK_DIR"
           printf 'src-link base %s\nsrc-link packages %s\n' "$core" "$packages" > feeds.conf
           ./scripts/feeds update base packages
-          ./scripts/feeds install libopenssl zlib libpcre2 curl ca-bundle libiconv gettext libiconv-full gettext-full
+          ./scripts/feeds install libopenssl zlib libpcre2 libffi libiconv-full curl ca-bundle
           mkdir -p package/tvheadend
           cp -a "$GITHUB_WORKSPACE/openwrt/buffalo-lite/." package/tvheadend/
           cat > .config <<'CONFIG'
@@ -83,12 +83,14 @@ jobs:
           CONFIG_PACKAGE_libopenssl=m
           CONFIG_PACKAGE_zlib=m
           CONFIG_PACKAGE_libpcre2=m
+          CONFIG_PACKAGE_libffi=m
+          CONFIG_PACKAGE_libiconv-full=m
           CONFIG_PACKAGE_curl=m
           CONFIG_PACKAGE_ca-bundle=m
           CONFIG_LIBCURL_OPENSSL=y
           CONFIG
           make defconfig
-          for pkg in tvheadend libopenssl zlib libpcre2 curl ca-bundle; do
+          for pkg in tvheadend libopenssl zlib libpcre2 libffi libiconv-full curl ca-bundle; do
             grep -E "^CONFIG_PACKAGE_${pkg}=[my]$" .config
           done
       - name: Check EPG script and service
@@ -116,7 +118,7 @@ jobs:
           for flag in IPTV BUNDLE ZLIB PCRE2; do
             grep -E "^CONFIG_${flag}[[:space:]]*=[[:space:]]*yes$" "$config"
           done
-          for flag in LINUXDVB DVBSCAN SATIP_SERVER SATIP_CLIENT HDHOMERUN_CLIENT HDHOMERUN_STATIC TIMESHIFT TSFILE LIBAV FFMPEG_STATIC TRACE AVAHI TVHCSA; do
+          for flag in LINUXDVB DVBSCAN SATIP_SERVER SATIP_CLIENT HDHOMERUN_CLIENT HDHOMERUN_SERVER HDHOMERUN_STATIC TIMESHIFT LIBAV FFMPEG_STATIC TRACE AVAHI TVHCSA VUE_BUILD VUE_CACHE; do
             grep -E "^CONFIG_${flag}[[:space:]]*=[[:space:]]*no$" "$config"
           done
           mkdir -p "$GITHUB_WORKSPACE/dist"
@@ -149,6 +151,7 @@ jobs:
           grep -q 'ELF32' "$out/elf-header.txt"
           readelf -d "$tmp/data/usr/bin/tvheadend" | tee "$out/elf-dynamic.txt"
           grep -q 'libssl.so.1.1' "$out/elf-dynamic.txt"
+          grep -q 'libiconv.so.2' "$out/elf-dynamic.txt"
           if grep -Eq 'lib(avcodec|avformat|avutil|avfilter|swscale|swresample)' "$out/elf-dynamic.txt"; then exit 1; fi
           wc -c "$tmp/data/usr/bin/tvheadend" "$out/"*.ipk | tee "$out/sizes.txt"
           rm -rf "$tmp"
@@ -172,6 +175,39 @@ jobs:
           else
             gh release create "$tag" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
               --title "Tvheadend Buffalo Legacy Lite | OpenWrt 19.07.9 | mips_24kc" \
-              --notes "Buffalo WZR-HP-AG300H / WZR-600DHP, AR7161, ar71xx/generic, MIPS big endian. Pinned Tvheadend 2023-06-05, configurable Vietnamese_EPG v0.2. No transcoding, DVB, SAT-IP or timeshift. Legacy OpenWrt/OpenSSL versions are unsupported; LAN only, physical router not tested. Back up config before upgrade." \
+              --notes "Buffalo WZR-HP-AG300H / WZR-600DHP, AR7161, ar71xx/generic, MIPS big endian. Pinned OpenWrt upstream Tvheadend 2026-09-24 (547f8bfaec93), configurable Vietnamese_EPG v0.2. No transcoding, DVB, SAT-IP or timeshift. Legacy OpenWrt/OpenSSL versions are unsupported; LAN only, physical router not tested. Back up config before upgrade." \
               --prerelease
           fi
+
+  monitor:
+    name: Monitor build every 15 minutes
+    runs-on: ubuntu-22.04
+    timeout-minutes: 185
+    permissions:
+      actions: read
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Check build status (max 12 checks)
+        shell: bash
+        run: |
+          set -euo pipefail
+          endpoint="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs"
+          printf '### Buffalo build monitor\n\n| Check | UTC | Status | Conclusion |\n|---|---|---|---|\n' >> "$GITHUB_STEP_SUMMARY"
+          for i in $(seq 1 12); do
+            sleep 900
+            if ! data="$(gh api "$endpoint" 2>/dev/null)"; then
+              printf '| %s | %s | API unavailable | - |\n' "$i" "$(date -u +%FT%TZ)" >> "$GITHUB_STEP_SUMMARY"
+              echo "Check $i/12: API unavailable"
+              continue
+            fi
+            status="$(jq -r '[.jobs[] | select(.name == "build")][0].status // "not_found"' <<< "$data")"
+            conclusion="$(jq -r '[.jobs[] | select(.name == "build")][0].conclusion // "-"' <<< "$data")"
+            printf '| %s | %s | %s | %s |\n' "$i" "$(date -u +%FT%TZ)" "$status" "$conclusion" >> "$GITHUB_STEP_SUMMARY"
+            echo "Check $i/12: $status ($conclusion)"
+            if [ "$status" = completed ]; then
+              exit 0
+            fi
+          done
+          echo 'Stopped after 12 checks.' >> "$GITHUB_STEP_SUMMARY"
