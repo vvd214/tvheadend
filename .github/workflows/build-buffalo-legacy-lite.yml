@@ -1,0 +1,177 @@
+name: Build Buffalo IPTV Legacy Lite (OpenWrt 19.07.9)
+on:
+  push:
+    branches: [build/openwrt-19.07.9-buffalo-lite]
+    paths:
+      - '.github/workflows/build-buffalo-legacy-lite.yml'
+      - 'openwrt/buffalo-lite/**'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: buffalo-legacy-lite-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    env:
+      SDK_NAME: openwrt-sdk-19.07.9-ar71xx-generic_gcc-7.5.0_musl.Linux-x86_64.tar.xz
+      SDK_SHA: e95f90fa7f3d19b0ad5351abe9e6becfc7ab29d0be0aaa3237a7a6834dc98992
+      TVH_SOURCE_SHA: 003fd92707531bdf7ad1753ab028db8748ac5ab8
+      PACKAGES_SHA: 8129d30e3653d84f28b3c6c8f4e37163e602f544
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install SDK host tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential gawk flex bison gettext git libncurses5-dev libncurses5 libtinfo5 libssl-dev python2 python3 python3-distutils unzip rsync zlib1g-dev file wget curl xz-utils patch diffutils ca-certificates
+          python2.7 -V
+          python3 -V
+      - name: Download verified OpenWrt 19.07.9 SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="$RUNNER_TEMP/buffalo-sdk"
+          mkdir -p "$sdk"
+          cd "$sdk"
+          for root in https://archive.openwrt.org https://downloads.openwrt.org; do
+            if curl -fL --retry 2 --connect-timeout 20 "$root/releases/19.07.9/targets/ar71xx/generic/$SDK_NAME" -o "$SDK_NAME" &&
+               printf '%s  %s\n' "$SDK_SHA" "$SDK_NAME" | sha256sum -c -; then
+              break
+            fi
+            rm -f "$SDK_NAME"
+          done
+          test -s "$SDK_NAME"
+          printf '%s  %s\n' "$SDK_SHA" "$SDK_NAME" | sha256sum -c -
+          tar -xJf "$SDK_NAME" --strip-components=1
+          rm "$SDK_NAME"
+          echo "SDK_DIR=$sdk" >> "$GITHUB_ENV"
+      - name: Fetch pinned legacy source and matching package feeds
+        shell: bash
+        run: |
+          set -euo pipefail
+          clone_commit() {
+            local url="$1" sha="$2" path="$3"
+            git init -q "$path"
+            git -C "$path" fetch --depth=1 "$url" "$sha"
+            git -C "$path" checkout -q --detach FETCH_HEAD
+            test "$(git -C "$path" rev-parse HEAD)" = "$sha"
+          }
+          tvh="$RUNNER_TEMP/tvh-legacy"
+          core="$RUNNER_TEMP/openwrt-19-core"
+          packages="$RUNNER_TEMP/openwrt-19-packages"
+          clone_commit https://github.com/tvheadend/tvheadend.git "$TVH_SOURCE_SHA" "$tvh"
+          git clone --depth=1 --branch v19.07.9 https://github.com/openwrt/openwrt.git "$core"
+          clone_commit https://github.com/openwrt/packages.git "$PACKAGES_SHA" "$packages"
+          echo "TVH_LEGACY_SOURCE=$tvh" >> "$GITHUB_ENV"
+          export TVH_LEGACY_SOURCE="$tvh"
+          cd "$SDK_DIR"
+          printf 'src-link base %s\nsrc-link packages %s\n' "$core" "$packages" > feeds.conf
+          ./scripts/feeds update base packages
+          ./scripts/feeds install libopenssl zlib libpcre2 curl ca-bundle libiconv gettext libiconv-full gettext-full
+          mkdir -p package/tvheadend
+          cp -a "$GITHUB_WORKSPACE/openwrt/buffalo-lite/." package/tvheadend/
+          cat > .config <<'CONFIG'
+          # CONFIG_ALL is not set
+          # CONFIG_ALL_NONSHARED is not set
+          # CONFIG_ALL_KMODS is not set
+          # CONFIG_BUILD_NLS is not set
+          CONFIG_PACKAGE_tvheadend=m
+          CONFIG_PACKAGE_libopenssl=m
+          CONFIG_PACKAGE_zlib=m
+          CONFIG_PACKAGE_libpcre2=m
+          CONFIG_PACKAGE_curl=m
+          CONFIG_PACKAGE_ca-bundle=m
+          CONFIG_LIBCURL_OPENSSL=y
+          CONFIG
+          make defconfig
+          for pkg in tvheadend libopenssl zlib libpcre2 curl ca-bundle; do
+            grep -E "^CONFIG_PACKAGE_${pkg}=[my]$" .config
+          done
+      - name: Check EPG script and service
+        shell: bash
+        run: |
+          set -euo pipefail
+          script="$GITHUB_WORKSPACE/openwrt/buffalo-lite/files/tv_grab_file"
+          sh -n "$script"
+          sh -n "$GITHUB_WORKSPACE/openwrt/buffalo-lite/files/tvheadend.init"
+          test "$(sh "$script" --description)" = Vietnamese_EPG
+          test "$(sh "$script" --version)" = 0.2
+          test "$(sh "$script" --capabilities)" = baseline
+          tmp="$(mktemp)"
+          printf '<tv></tv>\n' > "$tmp"
+          sh "$script" "$tmp" | cmp "$tmp" -
+          rm "$tmp"
+      - name: Compile IPK with matching dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$SDK_DIR"
+          make -j2 package/compile V=s || make -j1 package/compile V=s
+          config="$(find build_dir/target-* -path '*/tvheadend-*/.config.mk' -print -quit)"
+          test -n "$config"
+          for flag in IPTV BUNDLE ZLIB PCRE2; do
+            grep -E "^CONFIG_${flag}[[:space:]]*=[[:space:]]*yes$" "$config"
+          done
+          for flag in LINUXDVB DVBSCAN SATIP_SERVER SATIP_CLIENT HDHOMERUN_CLIENT HDHOMERUN_STATIC TIMESHIFT TSFILE LIBAV FFMPEG_STATIC TRACE AVAHI TVHCSA; do
+            grep -E "^CONFIG_${flag}[[:space:]]*=[[:space:]]*no$" "$config"
+          done
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          cp "$config" "$GITHUB_WORKSPACE/dist/build-config.txt"
+      - name: Validate Big Endian MIPS IPK
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$SDK_DIR"
+          mapfile -t ipks < <(find bin/packages/mips_24kc -type f -name 'tvheadend_*_mips_24kc.ipk')
+          test "${#ipks[@]}" -eq 1
+          out="$GITHUB_WORKSPACE/dist"
+          cp "${ipks[0]}" "$out/"
+          tmp="$(mktemp -d)"
+          if ! tar -xf "${ipks[0]}" -C "$tmp"; then
+            (cd "$tmp"; ar x "$SDK_DIR/${ipks[0]}")
+          fi
+          mkdir "$tmp/control" "$tmp/data"
+          tar -xf "$tmp/control.tar.gz" -C "$tmp/control"
+          tar -xf "$tmp/data.tar.gz" -C "$tmp/data"
+          cat "$tmp/control/control" | tee "$out/package-control.txt"
+          grep -x 'Architecture: mips_24kc' "$tmp/control/control"
+          test -x "$tmp/data/usr/bin/tvheadend"
+          test -x "$tmp/data/usr/bin/tv_grab_file"
+          test -x "$tmp/data/etc/init.d/tvheadend"
+          cmp "$tmp/data/usr/bin/tv_grab_file" "$GITHUB_WORKSPACE/openwrt/buffalo-lite/files/tv_grab_file"
+          readelf -h "$tmp/data/usr/bin/tvheadend" | tee "$out/elf-header.txt"
+          grep -q 'big endian' "$out/elf-header.txt"
+          grep -q 'MIPS' "$out/elf-header.txt"
+          grep -q 'ELF32' "$out/elf-header.txt"
+          readelf -d "$tmp/data/usr/bin/tvheadend" | tee "$out/elf-dynamic.txt"
+          grep -q 'libssl.so.1.1' "$out/elf-dynamic.txt"
+          if grep -Eq 'lib(avcodec|avformat|avutil|avfilter|swscale|swresample)' "$out/elf-dynamic.txt"; then exit 1; fi
+          wc -c "$tmp/data/usr/bin/tvheadend" "$out/"*.ipk | tee "$out/sizes.txt"
+          rm -rf "$tmp"
+          cd "$out"
+          sha256sum ./*.ipk > SHA256SUMS
+          printf 'Tvheadend: %s\nBuild recipe: %s\nSDK: %s\n' "$TVH_SOURCE_SHA" "$GITHUB_SHA" "$SDK_NAME" > source-commit.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tvheadend-buffalo-legacy-lite-openwrt-19.07.9-mips_24kc
+          path: dist/
+          if-no-files-found: error
+      - name: Publish Buffalo legacy pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="buffalo-lite-19.07.9-$(printf %.12s "$GITHUB_SHA")"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$tag" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$tag" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --title "Tvheadend Buffalo Legacy Lite | OpenWrt 19.07.9 | mips_24kc" \
+              --notes "Buffalo WZR-HP-AG300H / WZR-600DHP, AR7161, ar71xx/generic, MIPS big endian. Pinned Tvheadend 2023-06-05, configurable Vietnamese_EPG v0.2. No transcoding, DVB, SAT-IP or timeshift. Legacy OpenWrt/OpenSSL versions are unsupported; LAN only, physical router not tested. Back up config before upgrade." \
+              --prerelease
+          fi
