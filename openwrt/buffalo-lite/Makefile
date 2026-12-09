@@ -11,7 +11,8 @@ PKG_USE_MIPS16:=0
 
 include $(INCLUDE_DIR)/package.mk
 # GNU iconv is required for upstream filename handling. The 19.07
-# libiconv-full has no transliteration tables (see patch 090).
+# libiconv-full has no transliteration tables, so do not abort on the
+# iconv self-test (patch 090).
 # Do not use the musl iconv stub on this older SDK.
 ICONV_FULL_PREFIX:=$(STAGING_DIR)/usr/lib/libiconv-full
 TARGET_CPPFLAGS += -I$(ICONV_FULL_PREFIX)/include
