@@ -79,6 +79,7 @@ jobs:
           # CONFIG_ALL_NONSHARED is not set
           # CONFIG_ALL_KMODS is not set
           # CONFIG_BUILD_NLS is not set
+          # CONFIG_AUTOREMOVE is not set
           CONFIG_PACKAGE_tvheadend=m
           CONFIG_PACKAGE_libopenssl=m
           CONFIG_PACKAGE_zlib=m
@@ -90,6 +91,7 @@ jobs:
           CONFIG_LIBCURL_OPENSSL=y
           CONFIG
           make defconfig
+          grep -Fx '# CONFIG_AUTOREMOVE is not set' .config
           for pkg in tvheadend libopenssl zlib libpcre2 libffi libiconv-full curl ca-bundle; do
             grep -E "^CONFIG_PACKAGE_${pkg}=[my]$" .config
           done
