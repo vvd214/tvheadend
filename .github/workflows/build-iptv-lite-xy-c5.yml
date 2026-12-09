@@ -127,7 +127,8 @@ jobs:
           make -j2 "${engine_off[@]}" package/libs/zlib/compile V=s
           make -j2 "${engine_off[@]}" package/libs/openssl/compile V=s
           make -j2 "${engine_off[@]}" package/libs/pcre2/compile V=s
-          make -j2 "${engine_off[@]}" package/tvheadend/compile V=s || make -j1 "${engine_off[@]}" package/tvheadend/compile V=s
+          # Retain the generated .config.mk until the feature validation below.
+          make -j2 "${engine_off[@]}" CONFIG_AUTOREMOVE= package/tvheadend/compile V=s || make -j1 "${engine_off[@]}" CONFIG_AUTOREMOVE= package/tvheadend/compile V=s
           config="$(find build_dir/target-* -path '*/tvheadend-*/.config.mk' -print -quit)"
           test -n "$config"
           for flag in IPTV BUNDLE ZLIB PCRE2; do grep -x "CONFIG_${flag}=yes" "$config" || grep -x "CONFIG_${flag} = yes" "$config"; done
