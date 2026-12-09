@@ -51,11 +51,11 @@ endif
 
 define Build/Prepare
 	mkdir -p $(PKG_BUILD_DIR)
-	git -C "$(TVH_LITE_SOURCE)" archive HEAD | tar -xf - -C $(PKG_BUILD_DIR)
+	git -C "$(TVH_LITE_SOURCE)" archive $(TVH_LITE_SOURCE_SHA) | tar -xf - -C $(PKG_BUILD_DIR)
 	echo 'Tvheadend $(TVH_LITE_VERSION)' > $(PKG_BUILD_DIR)/debian/changelog
 	rm -rf $(PKG_BUILD_DIR)/src/webui/static/img/doc
 	# Keep SDK optimization and hardening flags instead of upstream debug/-O2.
-	sed -i -e '/^CFLAGS.*+= -g$$/d' -e 's/-O2 -D_FORTIFY_SOURCE=2//' $(PKG_BUILD_DIR)/Makefile
+	sed -i -e '/^CFLAGS[[:space:]]*+=[[:space:]]*-g/d' -e 's/-O2 -D_FORTIFY_SOURCE=2//' $(PKG_BUILD_DIR)/Makefile
 endef
 
 define Package/tvheadend/conffiles
