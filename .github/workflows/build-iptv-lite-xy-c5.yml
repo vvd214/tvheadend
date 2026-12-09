@@ -76,11 +76,11 @@ jobs:
           sed -i -E '/^(# )?CONFIG_(OPENSSL_ENGINE[^ =]*|PACKAGE_libopenssl-devcrypto|PACKAGE_libopenssl-afalg|PACKAGE_libopenssl-padlock|PACKAGE_kmod-cryptodev)(=| is not set)/d' .config
           cat >> .config <<'CONFIG'
           CONFIG_PACKAGE_tvheadend=m
-          CONFIG_PACKAGE_libopenssl=m
+          CONFIG_PACKAGE_libopenssl=y
           CONFIG_PACKAGE_zlib=m
           CONFIG_PACKAGE_libpcre2=m
           CONFIG_PACKAGE_curl=m
-          CONFIG_PACKAGE_ca-bundle=m
+          CONFIG_PACKAGE_ca-bundle=y
           CONFIG_LIBCURL_OPENSSL=y
           # CONFIG_OPENSSL_ENGINE is not set
           # CONFIG_OPENSSL_ENGINE_BUILTIN is not set
@@ -91,7 +91,11 @@ jobs:
           # CONFIG_PACKAGE_kmod-cryptodev is not set
           CONFIG
           make defconfig
-          grep -qx '# CONFIG_OPENSSL_ENGINE is not set' .config
+          # SDK Config-build.in can retain default child engine symbols.
+          # Clear them after Kconfig and override them in the recursive build.
+          grep -E '^(# )?CONFIG_OPENSSL_ENGINE' .config || true
+          sed -i -E '/^(# )?CONFIG_(OPENSSL_ENGINE[^ =]*|PACKAGE_libopenssl-devcrypto|PACKAGE_libopenssl-afalg|PACKAGE_libopenssl-padlock|PACKAGE_kmod-cryptodev)(=| is not set)/d' .config
+          printf '%s\n' '# CONFIG_OPENSSL_ENGINE is not set' '# CONFIG_OPENSSL_ENGINE_BUILTIN is not set' '# CONFIG_OPENSSL_ENGINE_BUILTIN_DEVCRYPTO is not set' '# CONFIG_OPENSSL_ENGINE_BUILTIN_AFALG is not set' >> .config
           if grep -Eq '^CONFIG_OPENSSL_ENGINE[^=]*=y$' .config; then echo 'Unexpected OpenSSL engine enabled'; exit 1; fi
           grep -E '^CONFIG_PACKAGE_(tvheadend|libopenssl|zlib|libpcre2|curl|ca-bundle)=[my]$' .config
           for pkg in tvheadend libopenssl zlib libpcre2 curl ca-bundle; do
@@ -116,10 +120,11 @@ jobs:
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/xy-c5-sdk"
-          make -j2 package/libs/zlib/compile V=s
-          make -j2 package/libs/openssl/compile V=s
-          make -j2 package/libs/pcre2/compile V=s
-          make -j2 package/tvheadend/compile V=s || make -j1 package/tvheadend/compile V=s
+          engine_off=(CONFIG_OPENSSL_ENGINE= CONFIG_OPENSSL_ENGINE_BUILTIN= CONFIG_OPENSSL_ENGINE_BUILTIN_DEVCRYPTO= CONFIG_OPENSSL_ENGINE_BUILTIN_AFALG= CONFIG_OPENSSL_ENGINE_BUILTIN_PADLOCK= CONFIG_PACKAGE_libopenssl-devcrypto= CONFIG_PACKAGE_libopenssl-afalg= CONFIG_PACKAGE_libopenssl-padlock= CONFIG_PACKAGE_kmod-cryptodev=)
+          make -j2 "${engine_off[@]}" package/libs/zlib/compile V=s
+          make -j2 "${engine_off[@]}" package/libs/openssl/compile V=s
+          make -j2 "${engine_off[@]}" package/libs/pcre2/compile V=s
+          make -j2 "${engine_off[@]}" package/tvheadend/compile V=s || make -j1 "${engine_off[@]}" package/tvheadend/compile V=s
           config="$(find build_dir/target-* -path '*/tvheadend-*/.config.mk' -print -quit)"
           test -n "$config"
           for flag in IPTV BUNDLE ZLIB PCRE2; do grep -x "CONFIG_${flag}=yes" "$config" || grep -x "CONFIG_${flag} = yes" "$config"; done
