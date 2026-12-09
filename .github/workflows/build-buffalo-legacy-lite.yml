@@ -126,7 +126,7 @@ jobs:
           config="$(find build_dir/target-* -path '*/tvheadend-*/.config.mk' -print -quit)"
           test -n "$config"
           grep -Fx 'CONFIG_ATOMIC64 = no' "$config"
-          for flag in IPTV LINUXDVB BUNDLE ZLIB PCRE2; do
+          for flag in IPTV LINUXDVB MPEGTS_DVB BUNDLE ZLIB PCRE2; do
             grep -E "^CONFIG_${flag}[[:space:]]*=[[:space:]]*yes$" "$config"
           done
           for flag in DVBSCAN SATIP_SERVER SATIP_CLIENT HDHOMERUN_CLIENT HDHOMERUN_SERVER HDHOMERUN_STATIC TIMESHIFT LIBAV FFMPEG_STATIC TRACE AVAHI TVHCSA VUE_BUILD VUE_CACHE; do
@@ -187,6 +187,6 @@ jobs:
           else
             gh release create "$tag" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
               --title "Tvheadend Buffalo DVB-T2 + IPTV Lite | OpenWrt 19.07.9 | mips_24kc" \
-              --notes "Buffalo en_US update: WebUI empty-locale fallback backported from ImmortalWrt branch commit b025ff73d972; OpenWrt SDK and pinned upstream unchanged. Buffalo WZR-HP-AG300H / WZR-600DHP, AR7161, ar71xx/generic, MIPS big endian. Pinned OpenWrt upstream Tvheadend 2026-09-24 (547f8bfaec93), configurable Vietnamese_EPG v0.2. USB DVB-T/T2 (LinuxDVB) and IPTV enabled; manual DVB mux setup (no bundled scan tables). USB tuner kernel driver/firmware must already be installed or matched to the running kernel. No transcoding, SAT-IP or timeshift. Legacy OpenWrt/OpenSSL versions are unsupported; LAN only, physical router not tested. Back up config before upgrade." \
+              --notes "Buffalo en_US update with upstream filesystem, rating-label and WebUI security backports: WebUI empty-locale fallback backported from ImmortalWrt branch commit b025ff73d972; OpenWrt SDK and pinned upstream unchanged. Buffalo WZR-HP-AG300H / WZR-600DHP, AR7161, ar71xx/generic, MIPS big endian. Pinned OpenWrt upstream Tvheadend 2026-09-24 (547f8bfaec93), configurable Vietnamese_EPG v0.2. USB DVB-T/T2 (LinuxDVB) and IPTV enabled; manual DVB mux setup (no bundled scan tables). USB tuner kernel driver/firmware must already be installed or matched to the running kernel. No transcoding, SAT-IP or timeshift. Legacy OpenWrt/OpenSSL versions are unsupported; LAN only, physical router not tested. Back up config before upgrade." \
               --prerelease
           fi

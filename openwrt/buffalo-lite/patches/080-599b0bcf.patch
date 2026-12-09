@@ -1,0 +1,230 @@
+--- a/src/webui/static/app/dvr.js
++++ b/src/webui/static/app/dvr.js
+@@ -381,7 +381,7 @@ tvheadend.dvrChannelRenderer = function(st) {
+             }
+             if (!v)
+                 v = rec.data['channelname'];
+-            return v;
++            return tvheadend.htmlEncode(v);
+         }
+     }
+ }
+@@ -427,6 +427,7 @@ tvheadend.filesizeRenderer = function(st) {
+     }
+ }
+ 
++/* v: HTML - the caller encoded the text in it */
+ tvheadend.displayDuplicate = function(v, meta, rec) {
+     if (v == null)
+         return '';
+@@ -441,6 +442,8 @@ tvheadend.displayDuplicate = function(v, meta, rec) {
+ tvheadend.displayWithDuplicateRenderer = function(v, meta, rec) {
+     return function() {
+         return function(v, meta, rec) {
++            if (v != null)
++                v = tvheadend.htmlEncode(v);
+             return tvheadend.displayDuplicate(v, meta, rec);
+         }
+     }
+@@ -466,7 +469,7 @@ tvheadend.displayWithYearRenderer = function(v, meta, rec) {
+ tvheadend.displayWithoutYearRenderer = function(v, meta, rec) {
+     return function() {
+         return function(v, meta, rec) {
+-            return v;
++            return tvheadend.htmlEncode(v);
+         }
+     }
+ }
+--- a/src/webui/static/app/epg.js
++++ b/src/webui/static/app/epg.js
+@@ -205,7 +205,8 @@ tvheadend.epgDetails = function(grid, index) {
+       if (evEp && evEp.length) fields.push(evEp);
+       var channelName = event.channelName;
+       if (channelName && channelName.length) fields.push(channelName);
+-      return fields.join(' - ');
++      /* the title of a window is HTML as its body is */
++      return tvheadend.htmlEncode(fields.join(' - '));
+     }
+ 
+     function getDialogContent(event) {
+@@ -748,7 +749,8 @@ tvheadend.epg = function() {
+     function renderInt(value, meta, record) {
+         setMetaAttr(meta, record);
+ 
+-        return '' + value;
++        /* the rating label is a text */
++        return tvheadend.htmlEncode(value);
+     }
+ 
+     var epgCm = new Ext.grid.ColumnModel({
+--- a/src/webui/static/app/extensions.js
++++ b/src/webui/static/app/extensions.js
+@@ -1,3 +1,63 @@
++/*
++ * A text of the server is text, never markup.
++ *
++ * Ext puts a value into the page as HTML wherever nobody says otherwise.
++ * The places that are closed here for the class, not for each grid and
++ * tree that is built somewhere: the cell of a grid column without a
++ * renderer of its own, the head of a group without a group renderer, the
++ * text of a tree node. Who wants markup in one of them says so with a
++ * renderer of its own - and encodes the texts in it with
++ * tvheadend.htmlEncode(). (The list of a combo box: tvheadend.js.)
++ */
++(function() {
++    var text = function(v) {
++        return v == null ? '' : Ext.util.Format.htmlEncode(String(v));
++    };
++
++    /* a column without a renderer (the prototype's one is what a column
++     * model finds; its own default is for a column that is none) */
++    Ext.grid.Column.prototype.renderer = function(value) {
++        return typeof value === 'string' ? Ext.util.Format.htmlEncode(value) : value;
++    };
++
++    Ext.grid.ColumnModel.defaultRenderer = function(value) {
++        if (typeof value === 'string')
++            return value.length < 1 ? '&#160;' : Ext.util.Format.htmlEncode(value);
++        return value;
++    };
++
++    /* the head of a group of a column without a group renderer */
++    Ext.override(Ext.grid.GroupingView, {
++        getGroup: function(v, r, groupRenderer, rowIndex, colIndex, ds) {
++            var column = this.cm.config[colIndex],
++                g = groupRenderer ? groupRenderer.call(column.scope, v, {}, r, rowIndex, colIndex, ds)
++                                  : text(v);
++            if (g === '' || g === '&#160;')
++                g = column.emptyGroupText || this.emptyGroupText;
++            return g;
++        }
++    });
++
++    /* the text of a tree node: when it is drawn and when it changes (the
++     * node keeps the text as it is) */
++    var renderElements = Ext.tree.TreeNodeUI.prototype.renderElements;
++    Ext.override(Ext.tree.TreeNodeUI, {
++        renderElements: function(n, a, targetNode, bulkRender) {
++            var t = n.text;
++            n.text = text(t);
++            try {
++                renderElements.call(this, n, a, targetNode, bulkRender);
++            } finally {
++                n.text = t;
++            }
++        },
++        onTextChange: function(node, t, oldText) {
++            if (this.rendered)
++                this.textNode.innerHTML = text(t);
++        }
++    });
++})();
++
+ /*
+  * Ext JS Library 2.1
+  * Copyright(c) 2006-2008, Ext JS, LLC.
+--- a/src/webui/static/app/idnode.js
++++ b/src/webui/static/app/idnode.js
+@@ -1218,7 +1218,7 @@ tvheadend.idnode_editor = function(_uilevel, item, conf)
+                                 form.setValues(node);
+                             },
+                             failure: function(response) {
+-                                Ext.MessageBox.alert(_('Apply'), _('Cannot apply') + ': ' + response.responseText + '!');
++                                Ext.MessageBox.alert(_('Apply'), _('Cannot apply') + ': ' + tvheadend.htmlEncode(response.responseText) + '!');
+                                 form.reset();
+                             }
+                         });
+@@ -1409,7 +1409,7 @@ tvheadend.idnode_create = function(conf, onlyDefault, cloneValues)
+                     if (d) {
+                         d = tvheadend.idnode_filter_fields(d, conf.select.list || null);
+                         pclass = r.get(conf.select.valueField);
+-                        win.setTitle(String.format(_('Add {0}'), s.lastSelectionText));
++                        win.setTitle(String.format(_('Add {0}'), tvheadend.htmlEncode(s.lastSelectionText)));
+                         panel.remove(s);
+                         tvheadend.idnode_editor_form(uilevel, d, r.json, panel, { create: true, showpwd: true, forms: conf.forms });
+                         if (cloneValues)
+@@ -1563,7 +1563,7 @@ tvheadend.idnode_create = function(conf, onlyDefault, cloneValues)
+                             form.setValues(node);
+                         },
+                         failure: function(response) {
+-                            Ext.MessageBox.confirm(_('Apply'), _('Cannot apply') + ': ' + response.responseText + '!');
++                            Ext.MessageBox.confirm(_('Apply'), _('Cannot apply') + ': ' + tvheadend.htmlEncode(response.responseText) + '!');
+                             form.reset();
+                         }
+                     });
+--- a/src/webui/static/app/mpegts.js
++++ b/src/webui/static/app/mpegts.js
+@@ -186,8 +186,8 @@ tvheadend.show_service_streams = function(data) {
+         html += '<tr>';
+         html += '<td>' + (s.index > 0 ? s.index : '&nbsp;') + '</td>';
+         html += '<td>' + p + '</td>';
+-        html += '<td>' + s.type + '</td>';
+-        html += '<td>' + (s.language || '&nbsp;') + '</td>';
++        html += '<td>' + tvheadend.htmlEncode(s.type) + '</td>';
++        html += '<td>' + (s.language ? tvheadend.htmlEncode(s.language) : '&nbsp;') + '</td>';
+         if (s.type === 'CA' || s.type === 'CAT') {
+             d = _('CAIDS: ');
+             if (s.caids === undefined) {
+@@ -239,10 +239,16 @@ tvheadend.show_service_streams = function(data) {
+                 for (var titleidx = 0; titleidx < app.title.length; titleidx++) {
+                     var title = app.title[titleidx];
+                     html += '<tr>';
+-                    html += '<td>' + sect + '</td>';
+-                    html += '<td>' + title.lang + '</td>';
+-                    html += '<td>' + title.name + '</td>';
+-                    html += '<td><a href="' + app.url + '" target="_blank">' + app.url + '</td>';
++                    /* the applications are what the broadcast signals:
++                     * texts, and a link only to what is a web address */
++                    var url = tvheadend.htmlEncode(app.url);
++                    html += '<td>' + tvheadend.htmlEncode(sect) + '</td>';
++                    html += '<td>' + tvheadend.htmlEncode(title.lang) + '</td>';
++                    html += '<td>' + tvheadend.htmlEncode(title.name) + '</td>';
++                    if (/^https?:\/\//i.test(app.url || ''))
++                        html += '<td><a href="' + url + '" target="_blank" rel="noopener noreferrer">' + url + '</a></td>';
++                    else
++                        html += '<td>' + url + '</td>';
+                     html += '</tr>';
+                 }
+             }
+@@ -251,7 +257,7 @@ tvheadend.show_service_streams = function(data) {
+     }
+ 
+     var win = new Ext.Window({
+-        title: _('Service details for') + ' ' + data.name,
++        title: _('Service details for') + ' ' + tvheadend.htmlEncode(data.name),
+         iconCls: 'info',
+         layout: 'fit',
+         width: 650,
+--- a/src/webui/static/app/tvheadend.js
++++ b/src/webui/static/app/tvheadend.js
+@@ -1420,7 +1420,7 @@ tvheadend.RootTabPanel = Ext.extend(Ext.TabPanel, {
+         if (!('login' in this.extra)) return;
+         this.login = login;
+         if (login) {
+-            text = _('Logged in as') + ' <b>' + login + '</b>';
++            text = _('Logged in as') + ' <b>' + tvheadend.htmlEncode(login) + '</b>';
+             cmd = '(' + _('logout') + ')';
+         } else {
+             text = _('No verified access');
+--- a/src/webui/static/tv.js
++++ b/src/webui/static/tv.js
+@@ -327,10 +327,16 @@ tv.ui.ChannelList = Ext.extend(Ext.DataView, {
+             singleSelect: true,
+             tpl: new Ext.XTemplate(
+                 '<tpl for=".">',
+-                '<div class="tv-list-item" id="{uuid}">',
+-                '<img src="{icon_public_url}" title="{name}">{name}',
++                '<div class="tv-list-item" id="{uuid:this.text}">',
++                '<img src="{icon_public_url:this.text}" title="{name:this.text}">{name:this.text}',
+                 '</div>',
+-                '</tpl>'
++                '</tpl>',
++                {
++                    /* a channel name is text (it comes from the broadcast) */
++                    text: function(v) {
++                        return v == null ? '' : Ext.util.Format.htmlEncode(String(v));
++                    }
++                }
+             ),
+ 
+             listeners: {

@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=tvheadend
 PKG_VERSION:=2026-09-24
-PKG_RELEASE:=4
+PKG_RELEASE:=5
 PKG_LICENSE:=GPL-3.0
 PKG_LICENSE_FILES:=LICENSE.md
 PKG_BUILD_PARALLEL:=1
@@ -60,7 +60,7 @@ define Build/Prepare
 	mkdir -p $(PKG_BUILD_DIR)
 	git -C "$(TVH_LEGACY_SOURCE)" archive 547f8bfaec9307d3ba59370159df792295593f59 | tar -xf - -C $(PKG_BUILD_DIR)
 	$(call Build/Patch)
-	echo 'Tvheadend 4.3~20260924-openwrt4' > $(PKG_BUILD_DIR)/debian/changelog
+	echo 'Tvheadend 4.3~20260924-openwrt5' > $(PKG_BUILD_DIR)/debian/changelog
 	rm -rf $(PKG_BUILD_DIR)/src/webui/static/img/doc
 	sed -i -e '/^CFLAGS[[:space:]]*+=[[:space:]]*-g/ s/-g//' -e 's/-O2 -D_FORTIFY_SOURCE=2/-Os/' $(PKG_BUILD_DIR)/Makefile
 endef
