@@ -401,16 +401,8 @@ tvheadend.IdNodeField = function(conf)
             }
         }
 
-        /* a value is text, never markup: names come from the broadcast
-         * (an empty one as the column model shows it) */
         if (!st)
-            return function(v) {
-                if (v && v.push)
-                    v = v.join(',');
-                if (typeof v === 'string')
-                    return v.length ? tvheadend.htmlEncode(v) : '&#160;';
-                return v;
-            };
+            return null;
 
         return function(v) {
             if (st && st instanceof Ext.data.JsonStore) {
@@ -429,7 +421,7 @@ tvheadend.IdNodeField = function(conf)
                 t.sort();
                 v = t.join(',');
             }
-            return typeof v === 'string' ? tvheadend.htmlEncode(v) : v;
+            return v;
         };
     };
 
