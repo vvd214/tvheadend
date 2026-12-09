@@ -70,6 +70,8 @@ jobs:
           echo "TVH_LITE_VERSION=$version" >> "$GITHUB_ENV"
           echo "TVH_LITE_SOURCE=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
           export TVH_LITE_VERSION="$version" TVH_LITE_SOURCE="$GITHUB_WORKSPACE"
+          # The SDK may ship without a .config; create it before editing.
+          touch .config
           # Remove SDK defaults before setting explicit OpenSSL options.
           sed -i -E '/^(# )?CONFIG_(OPENSSL_ENGINE[^ =]*|PACKAGE_libopenssl-devcrypto|PACKAGE_libopenssl-afalg|PACKAGE_libopenssl-padlock|PACKAGE_kmod-cryptodev)(=| is not set)/d' .config
           cat >> .config <<'CONFIG'
