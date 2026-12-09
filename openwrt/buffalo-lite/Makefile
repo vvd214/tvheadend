@@ -62,7 +62,7 @@ define Build/Prepare
 	$(call Build/Patch)
 	echo 'Tvheadend 4.3~20260924-openwrt3' > $(PKG_BUILD_DIR)/debian/changelog
 	rm -rf $(PKG_BUILD_DIR)/src/webui/static/img/doc
-	sed -i -e '/^CFLAGS[[:space:]]*+=[[:space:]]*-g$$/d' -e 's/-O2 -D_FORTIFY_SOURCE=2/-Os/' $(PKG_BUILD_DIR)/Makefile
+	sed -i -e '/^CFLAGS[[:space:]]*+=[[:space:]]*-g/ s/-g//' -e 's/-O2 -D_FORTIFY_SOURCE=2/-Os/' $(PKG_BUILD_DIR)/Makefile
 endef
 
 define Package/tvheadend/conffiles
