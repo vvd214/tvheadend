@@ -1,0 +1,76 @@
+include $(TOPDIR)/rules.mk
+
+PKG_NAME:=tvheadend
+PKG_VERSION:=2023-06-05
+PKG_RELEASE:=2
+PKG_LICENSE:=GPL-3.0
+PKG_LICENSE_FILES:=LICENSE.md
+PKG_BUILD_PARALLEL:=1
+PKG_BUILD_FLAGS:=no-mips16
+PKG_USE_MIPS16:=0
+
+include $(INCLUDE_DIR)/package.mk
+include $(INCLUDE_DIR)/nls.mk
+
+define Package/tvheadend
+  SECTION:=multimedia
+  CATEGORY:=Multimedia
+  TITLE:=Tvheadend IPTV Legacy Lite (Buffalo / OpenWrt 19.07.9)
+  URL:=https://github.com/vvd214/tvheadend
+  USERID:=tvheadend:dvb
+  DEPENDS:=+librt +libopenssl +libpcre2 +zlib +curl +ca-bundle $(ICONV_DEPENDS)
+endef
+
+define Package/tvheadend/description
+  IPTV, M3U, HTTP streaming, HTSP, classic WebUI and XMLTV.
+  Legacy source pinned to 003fd92707531bdf7ad1753ab028db8748ac5ab8.
+endef
+
+TARGET_CFLAGS := $(filter-out -O%,$(TARGET_CFLAGS)) -Os -ffunction-sections -fdata-sections
+TARGET_LDFLAGS += -Wl,--gc-sections
+MAKE_FLAGS += OS=Linux LANGUAGES=en_GB LANGUAGES-DOC=en_GB
+CONFIGURE_VARS += PLATFORM=linux
+CONFIGURE_ARGS += \
+	--platform=linux --arch=$(ARCH) --python=python3 \
+	--disable-ccache --enable-iptv --enable-bundle --enable-zlib \
+	--enable-pcre2 --disable-pcre --disable-linuxdvb --disable-dvbscan \
+	--disable-ddci --disable-satip_server --disable-satip_client \
+	--disable-hdhomerun_client --disable-hdhomerun_static \
+	--disable-timeshift --disable-tsfile --disable-cardclient \
+	--disable-cwc --disable-cccam --disable-capmt --disable-constcw \
+	--disable-tvhcsa --disable-dvbcsa --disable-avahi --disable-trace \
+	--disable-dbus_1 --disable-libsystemd_daemon \
+	--disable-libav --disable-ffmpeg_static --disable-libx264 --disable-libx264_static \
+	--disable-libx265 --disable-libx265_static --disable-libvpx --disable-libvpx_static \
+	--disable-libtheora --disable-libtheora_static --disable-libvorbis --disable-libvorbis_static \
+	--disable-libfdkaac --disable-libfdkaac_static --disable-libopus --disable-libopus_static \
+	--disable-vaapi --disable-nvenc --disable-pcloud_cache \
+	--disable-execinfo --disable-uriparser --nowerror
+
+ifeq ($(CONFIG_PKG_ASLR_PIE_NONE),y)
+CONFIGURE_ARGS += --disable-pie
+endif
+
+define Build/Prepare
+	mkdir -p $(PKG_BUILD_DIR)
+	git -C "$(TVH_LEGACY_SOURCE)" archive 003fd92707531bdf7ad1753ab028db8748ac5ab8 | tar -xf - -C $(PKG_BUILD_DIR)
+	$(call Build/Patch)
+	echo 'Tvheadend 4.3~20230605-openwrt2' > $(PKG_BUILD_DIR)/debian/changelog
+	rm -rf $(PKG_BUILD_DIR)/src/webui/static/img/doc
+	sed -i -e '/^CFLAGS[[:space:]]*+=[[:space:]]*-g$$/d' -e 's/-O2 -D_FORTIFY_SOURCE=2/-Os/' $(PKG_BUILD_DIR)/Makefile
+endef
+
+define Package/tvheadend/conffiles
+/etc/config/tvheadend
+/etc/tvheadend
+endef
+
+define Package/tvheadend/install
+	$(INSTALL_DIR) $(1)/usr/bin $(1)/etc/init.d $(1)/etc/config
+	$(INSTALL_BIN) $(PKG_BUILD_DIR)/build.linux/tvheadend $(1)/usr/bin/
+	$(INSTALL_BIN) ./files/tv_grab_file $(1)/usr/bin/
+	$(INSTALL_BIN) ./files/tvheadend.init $(1)/etc/init.d/tvheadend
+	$(INSTALL_CONF) ./files/tvheadend.config $(1)/etc/config/tvheadend
+endef
+
+$(eval $(call BuildPackage,tvheadend))
