@@ -10,7 +10,7 @@ permissions:
   contents: write
 concurrency:
   group: buffalo-legacy-lite-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 jobs:
   build:
     runs-on: ubuntu-22.04
@@ -187,6 +187,6 @@ jobs:
           else
             gh release create "$tag" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
               --title "Tvheadend Buffalo DVB-T2 + IPTV Lite | OpenWrt 19.07.9 | mips_24kc" \
-              --notes "Buffalo en_US update with upstream filesystem, rating-label and WebUI security backports: WebUI empty-locale fallback backported from ImmortalWrt branch commit b025ff73d972; OpenWrt SDK and pinned upstream unchanged. Buffalo WZR-HP-AG300H / WZR-600DHP, AR7161, ar71xx/generic, MIPS big endian. Pinned OpenWrt upstream Tvheadend 2026-09-24 (547f8bfaec93), configurable Vietnamese_EPG v0.2. USB DVB-T/T2 (LinuxDVB) and IPTV enabled; manual DVB mux setup (no bundled scan tables). USB tuner kernel driver/firmware must already be installed or matched to the running kernel. No transcoding, SAT-IP or timeshift. Legacy OpenWrt/OpenSSL versions are unsupported; LAN only, physical router not tested. Back up config before upgrade." \
+              --notes "Buffalo en_US update with upstream filesystem, rating-label and WebUI security backports: WebUI empty-locale fallback backported from ImmortalWrt branch commit b025ff73d972; OpenWrt SDK and pinned upstream unchanged. Buffalo WZR-HP-AG300H / WZR-600DHP, AR7161, ar71xx/generic, MIPS big endian. Pinned OpenWrt upstream Tvheadend 2026-09-24 (547f8bfaec93), configurable Vietnamese_EPG v0.2. USB DVB-T/T2 (LinuxDVB) and IPTV enabled; manual DVB mux setup (no bundled scan tables). USB tuner kernel driver/firmware must already be installed or matched to the running kernel. No transcoding, SAT-IP or timeshift. Legacy OpenWrt/OpenSSL versions are unsupported; Runs as root and listens on all addresses after initial LAN setup; restrict ports 9981/9982 with firewall. Physical router not tested. Back up config before upgrade." \
               --prerelease
           fi

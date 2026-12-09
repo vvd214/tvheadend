@@ -8,13 +8,6 @@ start_service() {
 	local config_path bindaddr http_port htsp_port ipv6 nosyslog
 	config_load tvheadend
 	config_get config_path service config_path /etc/tvheadend
-	config_get bindaddr server bindaddr
-	[ -n "$bindaddr" ] || bindaddr="$(uci -q get network.lan.ipaddr)"
-	bindaddr="${bindaddr%%/*}"
-	[ -n "$bindaddr" ] || {
-		logger -t tvheadend "Set tvheadend.server.bindaddr to the LAN IP"
-		return 1
-	}
 	case "$config_path" in
 		/mnt/*)
 			local mountpoint="/mnt/${config_path#/mnt/}"
@@ -27,7 +20,7 @@ start_service() {
 			;;
 	esac
 	mkdir -p "$config_path" || return 1
-	chown tvheadend:dvb "$config_path" || return 1
+	chown root:root "$config_path" || return 1
 	chmod 750 "$config_path" || return 1
 	config_get http_port server http_port 9981
 	config_get htsp_port server htsp_port 9982
@@ -41,9 +34,15 @@ start_service() {
 		chgrp dvb "$node" && chmod g+rw "$node" || logger -t tvheadend "Cannot set DVB node permissions: $node"
 	done
 	procd_open_instance
-	procd_set_param command "$PROG" -c "$config_path" -u tvheadend -g dvb --bindaddr "$bindaddr" --http_port "$http_port" --htsp_port "$htsp_port"
-	# First-run access is only on the configured LAN IP. Create a password immediately.
-	[ -e "$config_path/config" ] || procd_append_param command -C
+	procd_set_param command "$PROG" -c "$config_path" -u root -g root --http_port "$http_port" --htsp_port "$htsp_port"
+	# Restrict unauthenticated first-run setup to LAN; subsequent starts listen on all addresses.
+	if [ ! -e "$config_path/config" ]; then
+		config_get bindaddr server bindaddr
+		[ -n "$bindaddr" ] || bindaddr="$(uci -q get network.lan.ipaddr)"
+		bindaddr="${bindaddr%%/*}"
+		[ -n "$bindaddr" ] || { logger -t tvheadend "Set LAN bindaddr for initial setup"; procd_close_instance; return 1; }
+		procd_append_param command --bindaddr "$bindaddr" -C
+	fi
 	[ "$ipv6" -eq 1 ] && procd_append_param command --ipv6
 	[ "$nosyslog" -eq 1 ] && procd_append_param command --nosyslog
 	local http_root htsp_port2 xspf
