@@ -4,6 +4,7 @@ on:
     branches: [build/immortalwrt-23.05.6-iptv-lite]
     paths:
       - '.github/workflows/build-iptv-lite-xy-c5.yml'
+      - 'openwrt/iptv-lite/**'
   workflow_dispatch:
 permissions:
   contents: write
@@ -15,6 +16,7 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 90
     env:
+      TVH_LITE_SOURCE_SHA: 80f4b3a4fa75ca05324863e9abd8a41ca25cacdc
       SDK_NAME: immortalwrt-sdk-23.05.6-ramips-mt7621_gcc-12.3.0_musl.Linux-x86_64.tar.xz
     steps:
       - uses: actions/checkout@v4
@@ -66,6 +68,7 @@ jobs:
           # Install local recipe after feed installation to avoid duplicate tvheadend packages.
           mkdir -p package/tvheadend
           cp -a "$GITHUB_WORKSPACE/openwrt/iptv-lite/." package/tvheadend/
+          git -C "$GITHUB_WORKSPACE" cat-file -e "$TVH_LITE_SOURCE_SHA^{commit}"
           version="$(git -C "$GITHUB_WORKSPACE" show -s --format=%cs "$GITHUB_SHA")-$(printf %.12s "$GITHUB_SHA")-lite"
           echo "TVH_LITE_VERSION=$version" >> "$GITHUB_ENV"
           echo "TVH_LITE_SOURCE=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
@@ -164,7 +167,8 @@ jobs:
           rm -rf "$tmp"
           cd "$out"
           sha256sum ./*.ipk > SHA256SUMS
-          printf '%s\n' "$GITHUB_SHA" > source-commit.txt
+          printf '%s\n' "$TVH_LITE_SOURCE_SHA" > source-commit.txt
+          printf '%s\n' "$GITHUB_SHA" > build-commit.txt
       - uses: actions/upload-artifact@v4
         with:
           name: tvheadend-iptv-lite-immortalwrt-23.05.6-mipsel_24kc
