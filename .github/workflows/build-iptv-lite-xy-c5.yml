@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/build-iptv-lite-xy-c5.yml'
       - 'openwrt/iptv-lite/**'
+      - 'src/**'
   workflow_dispatch:
 permissions:
   contents: write
@@ -16,7 +17,9 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 90
     env:
-      TVH_LITE_SOURCE_SHA: 80f4b3a4fa75ca05324863e9abd8a41ca25cacdc
+      # Build this branch itself: upstream 80f4b3a4f with webui commits
+      # 0a9142f13 and 599b0bcf4 reverted.
+      TVH_LITE_SOURCE_SHA: ${{ github.sha }}
       SDK_NAME: immortalwrt-sdk-23.05.6-ramips-mt7621_gcc-12.3.0_musl.Linux-x86_64.tar.xz
     steps:
       - uses: actions/checkout@v4
@@ -187,6 +190,6 @@ jobs:
           else
             gh release create "$tag" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
               --title "Tvheadend IPTV Lite | ImmortalWrt 23.05.6 | mipsel_24kc" \
-              --notes "IPTV Lite for XY-C5 / MT7621: HTTP/UDP/M3U, HTSP, classic WebUI, XMLTV grabber v0.2 with configurable URL in Extra arguments. English UI, no transcoding, DVB, SAT-IP, HDHomeRun, Timeshift or SoftCAM. Install with opkg; retains tvheadend package name. Runtime on physical router not yet tested." \
+              --notes "Upstream 80f4b3a4f with webui commits 0a9142f13 and 599b0bcf4 reverted. IPTV Lite for XY-C5 / MT7621: HTTP/UDP/M3U, HTSP, classic WebUI, XMLTV grabber v0.2 with configurable URL in Extra arguments. English UI, no transcoding, DVB, SAT-IP, HDHomeRun, Timeshift or SoftCAM. Install with opkg; retains tvheadend package name. Runtime on physical router not yet tested." \
               --prerelease
           fi
