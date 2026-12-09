@@ -1478,7 +1478,11 @@ tvheadend.RootTabPanel = Ext.extend(Ext.TabPanel, {
  */
 tvheadend.toLocaleFormat = function()
 {
-	return tvh_locale_lang.replace('_','-');
+	/* locale.js sends an empty language when the server has no catalog
+	 * for it (e.g. a build with only some LANGUAGES); an empty tag makes
+	 * Date.toLocale*String() throw, which stops every grid with a date */
+	var lang = (typeof tvh_locale_lang === 'string' ? tvh_locale_lang : '').replace('_','-');
+	return lang || tvheadend.language || undefined;
 };
 
 tvheadend.toCustomDate = function(date, format) {
