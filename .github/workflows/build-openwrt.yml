@@ -1,5 +1,17 @@
 name: Build Tvheadend OpenWrt / ImmortalWrt Lite
 on:
+  # A workflow only on this branch is unknown to GitHub's dispatch UI/API
+  # (it must exist on the default branch), so pushes trigger the build.
+  push:
+    branches:
+      - build/openwrt
+    paths:
+      - openwrt/**
+      - src/**
+      - support/**
+      - Makefile*
+      - configure
+      - .github/workflows/build-openwrt.yml
   workflow_dispatch:
     inputs:
       target:
@@ -22,7 +34,7 @@ concurrency:
 jobs:
   immortalwrt:
     name: ImmortalWrt 23.05.6 (XY-C5)
-    if: github.ref == 'refs/heads/build/openwrt' && (inputs.target == 'all' || inputs.target == 'immortalwrt')
+    if: github.ref == 'refs/heads/build/openwrt' && contains(fromJSON('["all","immortalwrt"]'), inputs.target || 'all')
     runs-on: ubuntu-22.04
     timeout-minutes: 90
     env:
@@ -193,7 +205,7 @@ jobs:
           if-no-files-found: error
   buffalo:
     name: OpenWrt 19.07.9 (Buffalo)
-    if: github.ref == 'refs/heads/build/openwrt' && (inputs.target == 'all' || inputs.target == 'buffalo')
+    if: github.ref == 'refs/heads/build/openwrt' && contains(fromJSON('["all","buffalo"]'), inputs.target || 'all')
     runs-on: ubuntu-22.04
     timeout-minutes: 90
     env:
@@ -414,13 +426,11 @@ jobs:
           path: dist/
           if-no-files-found: error
   release:
-    name: Publish combined release
+    name: Publish releases
     needs: [immortalwrt, buffalo]
     if: >-
       ${{ always() && !cancelled() && github.ref == 'refs/heads/build/openwrt' &&
-      ((inputs.target == 'all' && needs.immortalwrt.result == 'success' && needs.buffalo.result == 'success') ||
-       (inputs.target == 'immortalwrt' && needs.immortalwrt.result == 'success' && needs.buffalo.result == 'skipped') ||
-       (inputs.target == 'buffalo' && needs.buffalo.result == 'success' && needs.immortalwrt.result == 'skipped')) }}
+      (needs.immortalwrt.result == 'success' || needs.buffalo.result == 'success') }}
     runs-on: ubuntu-22.04
     permissions:
       contents: write
@@ -430,45 +440,47 @@ jobs:
           pattern: tvheadend-*
           path: artifacts
           merge-multiple: false
-      - name: Package and publish selected targets
+      - name: Publish one release per target and drop older ones
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          BUILD_TARGET: ${{ inputs.target }}
+          XY_RESULT: ${{ needs.immortalwrt.result }}
+          BUFFALO_RESULT: ${{ needs.buffalo.result }}
         run: |
           set -euo pipefail
-          mkdir -p release
-          out="$PWD/release"
-          pack() {
-            local artifact="$1" name="$2"
-            test -d "artifacts/$artifact"
-            (
-              cd "artifacts/$artifact"
-              sha256sum -c SHA256SUMS
-              zip -q -r "$out/$name.zip" .
-            )
+          sha12="$(printf %.12s "$GITHUB_SHA")"
+          common_notes='Tvheadend Lite: IPTV, USB DVB-T/T2, HTSP, classic English WebUI and Vietnamese_EPG v0.2 (HTTP/HTTPS/local XML via Extra arguments).
+          Runs as root and listens on all addresses (ports 9981/9982): restrict them to trusted networks. Back up /etc/tvheadend and /etc/config/tvheadend before upgrading.
+          USB tuners require matching kernel drivers and firmware. No transcoding, timeshift, SAT-IP or bundled DVB scan tables.'
+          # publish <artifact dir> <zip name> <tag prefix> <title> <device notes>
+          publish() {
+            local artifact="$1" name="$2" prefix="$3" title="$4" notes="$5"
+            local dir="$PWD/release-$prefix" tag="$prefix-$sha12"
+            mkdir -p "$dir"
+            (cd "artifacts/$artifact" && sha256sum -c SHA256SUMS && zip -q -r "$dir/$name.zip" .)
+            (cd "$dir" && sha256sum ./*.zip > SHA256SUMS)
+            printf '%s\n%s\nSource commit: %s\n' "$notes" "$common_notes" "$GITHUB_SHA" | sed 's/^ *//' > "$dir/notes.txt"
+            if gh release view "$tag" >/dev/null 2>&1; then
+              gh release upload "$tag" "$dir"/*.zip "$dir/SHA256SUMS" --clobber
+            else
+              gh release create "$tag" "$dir"/*.zip "$dir/SHA256SUMS" --target "$GITHUB_SHA" \
+                --title "$title" --notes-file "$dir/notes.txt" --prerelease
+            fi
+            # Keep only the newest release of each kind.
+            gh release list --limit 200 --json tagName --jq '.[].tagName' |
+              { grep "^$prefix-" || true; } | { grep -vx "$tag" || true; } |
+              while read -r old; do gh release delete "$old" --yes --cleanup-tag; done
           }
-          if [[ "$BUILD_TARGET" == all || "$BUILD_TARGET" == immortalwrt ]]; then
-            pack tvheadend-iptv-lite-immortalwrt-23.05.6-mipsel_24kc tvheadend-immortalwrt-23.05.6-mipsel_24kc
+          export GH_REPO="$GITHUB_REPOSITORY"
+          if [[ "$XY_RESULT" == success ]]; then
+            publish tvheadend-iptv-lite-immortalwrt-23.05.6-mipsel_24kc \
+              tvheadend-immortalwrt-23.05.6-mipsel_24kc xy-c5-lite-23.05.6 \
+              "Tvheadend IPTV + DVB-T2 Lite | ImmortalWrt 23.05.6 | mipsel_24kc" \
+              "ImmortalWrt 23.05.6: XY-C5 / MT7621 / mipsel_24kc (little endian). Install dependencies from the matching firmware feeds."
           fi
-          if [[ "$BUILD_TARGET" == all || "$BUILD_TARGET" == buffalo ]]; then
-            pack tvheadend-buffalo-legacy-lite-openwrt-19.07.9-mips_24kc tvheadend-openwrt-19.07.9-buffalo-mips_24kc
-          fi
-          cd "$out"
-          sha256sum ./*.zip > SHA256SUMS
-          tag="openwrt-lite-$(printf %.12s "$GITHUB_SHA")"
-          if [[ "$BUILD_TARGET" != all ]]; then tag="$tag-$BUILD_TARGET"; fi
-          cat > "$RUNNER_TEMP/release-notes.txt" <<'NOTES'
-          Tvheadend Lite: IPTV, USB DVB-T/T2, HTSP, classic English WebUI and Vietnamese_EPG v0.2 (HTTP/HTTPS/local XML via Extra arguments).
-          Extract only the ZIP matching your device; never mix architectures.
-          ImmortalWrt 23.05.6: XY-C5 / MT7621 / mipsel_24kc (little endian).
-          OpenWrt 19.07.9: Buffalo WZR-HP-AG300H / WZR-600DHP / ar71xx / mips_24kc (big endian). Includes matching feed dependencies, tar and bzip2.
-          Back up /etc/tvheadend and /etc/config/tvheadend before upgrading. On Buffalo, extract the ZIP and install using opkg install ./*.ipk from that directory. On XY-C5 use matching firmware feeds for dependencies.
-          USB tuners require matching kernel drivers and firmware. No transcoding, timeshift, SAT-IP or bundled DVB scan tables.
-          Legacy OpenWrt/OpenSSL are unsupported; restrict TCP ports 9981 and 9982 to trusted networks. Physical-router runtime not tested by CI.
-          NOTES
-          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$tag" ./*.zip SHA256SUMS --repo "$GITHUB_REPOSITORY" --clobber
-          else
-            gh release create "$tag" ./*.zip SHA256SUMS --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Tvheadend OpenWrt / ImmortalWrt Lite ($BUILD_TARGET)" --notes-file "$RUNNER_TEMP/release-notes.txt" --prerelease
+          if [[ "$BUFFALO_RESULT" == success ]]; then
+            publish tvheadend-buffalo-legacy-lite-openwrt-19.07.9-mips_24kc \
+              tvheadend-openwrt-19.07.9-buffalo-mips_24kc buffalo-lite-19.07.9 \
+              "Tvheadend Buffalo DVB-T2 + IPTV Lite | OpenWrt 19.07.9 | mips_24kc" \
+              "OpenWrt 19.07.9: Buffalo WZR-HP-AG300H / WZR-600DHP / ar71xx / mips_24kc (big endian). Extract the ZIP and run opkg install ./*.ipk from that directory (feed dependencies, tar and bzip2 included). Legacy OpenWrt/OpenSSL are unsupported."
           fi
