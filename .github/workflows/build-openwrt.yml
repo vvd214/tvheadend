@@ -18,7 +18,8 @@ on:
           - buffalo
 
 permissions:
-  contents: read
+  # Same as the earlier per-target workflows, whose releases published fine.
+  contents: write
 
 concurrency:
   group: openwrt-lite-${{ github.ref }}
@@ -462,7 +463,11 @@ jobs:
             if gh release view "$tag" >/dev/null 2>&1; then
               gh release upload "$tag" "$dir"/*.zip "$dir/SHA256SUMS" --clobber
             else
-              gh release create "$tag" "$dir"/*.zip "$dir/SHA256SUMS" --target "$GITHUB_SHA" \
+              # Create the tag first so a refusal shows GitHub's reason.
+              if ! gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" >/dev/null 2>&1; then
+                gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA"
+              fi
+              gh release create "$tag" "$dir"/*.zip "$dir/SHA256SUMS" --verify-tag \
                 --title "$title" --notes-file "$dir/notes.txt" --prerelease
             fi
             # Keep only the newest release of each kind.
