@@ -1,0 +1,471 @@
+name: Build Tvheadend OpenWrt / ImmortalWrt Lite
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Build target
+        required: true
+        default: all
+        type: choice
+        options:
+          - all
+          - immortalwrt
+          - buffalo
+
+permissions:
+  contents: read
+
+concurrency:
+  group: openwrt-lite-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  immortalwrt:
+    name: ImmortalWrt 23.05.6 (XY-C5)
+    if: github.ref == 'refs/heads/build/openwrt' && (inputs.target == 'all' || inputs.target == 'immortalwrt')
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    env:
+      # Build this branch itself: upstream 80f4b3a4f plus the webui fix for
+      # an empty locale (grids with a date column showed no rows).
+      TVH_LITE_SOURCE_SHA: ${{ github.sha }}
+      SDK_NAME: immortalwrt-sdk-23.05.6-ramips-mt7621_gcc-12.3.0_musl.Linux-x86_64.tar.xz
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install build prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang flex bison g++ gawk gcc-multilib g++-multilib gettext git libncurses5-dev libssl-dev python3 python3-distutils python3-setuptools python3-requests rsync unzip zlib1g-dev file wget curl xz-utils swig ccache libelf-dev libzstd-dev
+      - name: Download and verify exact SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/xy-c5-sdk"
+          cd "$RUNNER_TEMP/xy-c5-sdk"
+          for root in https://downloads.immortalwrt.org https://mirrors.zju.edu.cn/immortalwrt https://mirrors.ustc.edu.cn/immortalwrt; do
+            url="$root/releases/23.05.6/targets/ramips/mt7621"
+            if curl -fL --retry 2 --connect-timeout 20 "$url/sha256sums" -o sha256sums &&
+               awk -v f="$SDK_NAME" '$2 == f || $2 == "*"f {print}' sha256sums > sdk.sha256 &&
+               test -s sdk.sha256 &&
+               curl -fL --retry 2 --connect-timeout 20 "$url/$SDK_NAME" -o "$SDK_NAME" &&
+               sha256sum -c sdk.sha256; then
+              break
+            fi
+            rm -f "$SDK_NAME" sdk.sha256
+          done
+          test -s "$SDK_NAME"
+          sha256sum -c sdk.sha256
+          tar -xJf "$SDK_NAME" --strip-components=1
+          rm "$SDK_NAME"
+      - name: Restore matching SDK package recipes
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/xy-c5-sdk"
+          core="$RUNNER_TEMP/immortalwrt-core"
+          git clone --depth 1 --filter=blob:none --sparse --branch v23.05.6 https://github.com/immortalwrt/immortalwrt.git "$core"
+          git -C "$core" sparse-checkout set package/libs package/system/ca-certificates
+          mkdir -p package/libs package/system
+          rsync -a --ignore-existing "$core/package/libs/" package/libs/
+          rsync -a --ignore-existing "$core/package/system/ca-certificates/" package/system/ca-certificates/
+          for pkg in openssl zlib pcre2 libiconv-full; do
+            test -f "package/libs/$pkg/Makefile"
+          done
+          printf '%s\n' 'src-git packages https://github.com/immortalwrt/packages.git^668eee47c1588bfd79172c53e03ba807e5c91c22' > feeds.conf
+          ./scripts/feeds update packages
+          ./scripts/feeds install curl
+          # Install local recipe after feed installation to avoid duplicate tvheadend packages.
+          mkdir -p package/tvheadend
+          cp -a "$GITHUB_WORKSPACE/openwrt/immortalwrt-23.05.6/." package/tvheadend/
+          cp -a "$GITHUB_WORKSPACE/openwrt/common/." package/tvheadend/files/
+          git -C "$GITHUB_WORKSPACE" cat-file -e "$TVH_LITE_SOURCE_SHA^{commit}"
+          version="$(git -C "$GITHUB_WORKSPACE" show -s --format=%cs "$GITHUB_SHA")-$(printf %.12s "$GITHUB_SHA")-lite"
+          echo "TVH_LITE_VERSION=$version" >> "$GITHUB_ENV"
+          echo "TVH_LITE_SOURCE=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+          export TVH_LITE_VERSION="$version" TVH_LITE_SOURCE="$GITHUB_WORKSPACE"
+          # The SDK may ship without a .config; create it before editing.
+          touch .config
+          # Remove SDK defaults before setting explicit OpenSSL options.
+          sed -i -E '/^(# )?CONFIG_(OPENSSL_ENGINE[^ =]*|PACKAGE_libopenssl-devcrypto|PACKAGE_libopenssl-afalg|PACKAGE_libopenssl-padlock|PACKAGE_kmod-cryptodev)(=| is not set)/d' .config
+          cat >> .config <<'CONFIG'
+          CONFIG_PACKAGE_tvheadend=m
+          CONFIG_PACKAGE_libopenssl=y
+          CONFIG_PACKAGE_zlib=m
+          CONFIG_PACKAGE_libpcre2=m
+          CONFIG_PACKAGE_curl=m
+          CONFIG_PACKAGE_ca-bundle=y
+          CONFIG_LIBCURL_OPENSSL=y
+          # CONFIG_OPENSSL_ENGINE is not set
+          # CONFIG_OPENSSL_ENGINE_BUILTIN is not set
+          # CONFIG_OPENSSL_ENGINE_BUILTIN_DEVCRYPTO is not set
+          # CONFIG_OPENSSL_ENGINE_BUILTIN_AFALG is not set
+          # CONFIG_PACKAGE_libopenssl-devcrypto is not set
+          # CONFIG_PACKAGE_libopenssl-afalg is not set
+          # CONFIG_PACKAGE_kmod-cryptodev is not set
+          CONFIG
+          make defconfig
+          # SDK Config-build.in can retain default child engine symbols.
+          # Clear them after Kconfig and override them in the recursive build.
+          grep -E '^(# )?CONFIG_OPENSSL_ENGINE' .config || true
+          sed -i -E '/^(# )?CONFIG_(OPENSSL_ENGINE[^ =]*|PACKAGE_libopenssl-devcrypto|PACKAGE_libopenssl-afalg|PACKAGE_libopenssl-padlock|PACKAGE_kmod-cryptodev)(=| is not set)/d' .config
+          printf '%s\n' '# CONFIG_OPENSSL_ENGINE is not set' '# CONFIG_OPENSSL_ENGINE_BUILTIN is not set' '# CONFIG_OPENSSL_ENGINE_BUILTIN_DEVCRYPTO is not set' '# CONFIG_OPENSSL_ENGINE_BUILTIN_AFALG is not set' >> .config
+          if grep -Eq '^CONFIG_OPENSSL_ENGINE[^=]*=y$' .config; then echo 'Unexpected OpenSSL engine enabled'; exit 1; fi
+          grep -E '^CONFIG_PACKAGE_(tvheadend|libopenssl|zlib|libpcre2|curl|ca-bundle)=[my]$' .config
+          for pkg in tvheadend libopenssl zlib libpcre2 curl ca-bundle; do
+            grep -Eq "^CONFIG_PACKAGE_${pkg}=[my]$" .config
+          done
+      - name: Test packaged XMLTV grabber
+        shell: bash
+        run: |
+          set -euo pipefail
+          script="$GITHUB_WORKSPACE/openwrt/common/tv_grab_file"
+          sh -n "$script"
+          test "$(sh "$script" --description)" = Vietnamese_EPG
+          test "$(sh "$script" --version)" = 0.2
+          test "$(sh "$script" --capabilities)" = baseline
+          tmp="$(mktemp)"
+          printf '<tv></tv>\n' > "$tmp"
+          sh "$script" "$tmp" | cmp "$tmp" -
+          rm "$tmp"
+          sh -n "$GITHUB_WORKSPACE/openwrt/immortalwrt-23.05.6/files/tvheadend.init"
+      - name: Build IPK
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/xy-c5-sdk"
+          engine_off=(CONFIG_OPENSSL_ENGINE= CONFIG_OPENSSL_ENGINE_BUILTIN= CONFIG_OPENSSL_ENGINE_BUILTIN_DEVCRYPTO= CONFIG_OPENSSL_ENGINE_BUILTIN_AFALG= CONFIG_OPENSSL_ENGINE_BUILTIN_PADLOCK= CONFIG_PACKAGE_libopenssl-devcrypto= CONFIG_PACKAGE_libopenssl-afalg= CONFIG_PACKAGE_libopenssl-padlock= CONFIG_PACKAGE_kmod-cryptodev=)
+          make -j2 "${engine_off[@]}" package/libs/zlib/compile V=s
+          make -j2 "${engine_off[@]}" package/libs/openssl/compile V=s
+          make -j2 "${engine_off[@]}" package/libs/pcre2/compile V=s
+          # Retain the generated .config.mk until the feature validation below.
+          make -j2 "${engine_off[@]}" CONFIG_AUTOREMOVE= package/tvheadend/compile V=s || make -j1 "${engine_off[@]}" CONFIG_AUTOREMOVE= package/tvheadend/compile V=s
+          config="$(find build_dir/target-* -path '*/tvheadend-*/.config.mk' -print -quit)"
+          test -n "$config"
+          for flag in IPTV LINUXDVB MPEGTS_DVB BUNDLE ZLIB PCRE2; do grep -x "CONFIG_${flag}=yes" "$config" || grep -x "CONFIG_${flag} = yes" "$config"; done
+          for flag in DVBSCAN SATIP_SERVER SATIP_CLIENT HDHOMERUN_CLIENT HDHOMERUN_SERVER TIMESHIFT TSFILE LIBAV FFMPEG_STATIC VUE_BUILD VUE_CACHE TRACE AVAHI TVHCSA; do
+            grep -x "CONFIG_${flag} = no" "$config"
+          done
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          cp "$config" "$GITHUB_WORKSPACE/dist/build-config.txt"
+      - name: Validate and collect IPK
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/xy-c5-sdk"
+          mapfile -t ipks < <(find bin/packages/mipsel_24kc -type f -name 'tvheadend_*_mipsel_24kc.ipk')
+          test "${#ipks[@]}" -eq 1
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          out="$GITHUB_WORKSPACE/dist"
+          cp "${ipks[0]}" "$out/"
+          tmp="$(mktemp -d)"
+          # OpenWrt IPKs contain control.tar.gz and data.tar.gz.
+          tar -xf "${ipks[0]}" -C "$tmp"
+          mkdir "$tmp/control" "$tmp/data"
+          tar -xf "$tmp/control.tar.gz" -C "$tmp/control"
+          tar -xf "$tmp/data.tar.gz" -C "$tmp/data"
+          cat "$tmp/control/control" | tee "$out/package-control.txt"
+          grep -x 'Architecture: mipsel_24kc' "$tmp/control/control"
+          test -x "$tmp/data/usr/bin/tvheadend"
+          test -x "$tmp/data/etc/init.d/tvheadend"
+          test -x "$tmp/data/usr/bin/tv_grab_file"
+          cmp "$tmp/data/usr/bin/tv_grab_file" "$GITHUB_WORKSPACE/openwrt/common/tv_grab_file"
+          wc -c "$tmp/data/usr/bin/tvheadend" "$out/"*.ipk | tee "$out/sizes.txt"
+          readelf -h "$tmp/data/usr/bin/tvheadend" | tee "$out/elf-header.txt"
+          grep -q 'little endian' "$out/elf-header.txt"
+          grep -q 'MIPS' "$out/elf-header.txt"
+          grep -q 'ELF32' "$out/elf-header.txt"
+          readelf -d "$tmp/data/usr/bin/tvheadend" > "$out/elf-dynamic.txt"
+          rm -rf "$tmp"
+          cd "$out"
+          sha256sum ./*.ipk > SHA256SUMS
+          printf '%s\n' "$TVH_LITE_SOURCE_SHA" > source-commit.txt
+          printf '%s\n' "$GITHUB_SHA" > build-commit.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tvheadend-iptv-lite-immortalwrt-23.05.6-mipsel_24kc
+          path: dist/
+          if-no-files-found: error
+  buffalo:
+    name: OpenWrt 19.07.9 (Buffalo)
+    if: github.ref == 'refs/heads/build/openwrt' && (inputs.target == 'all' || inputs.target == 'buffalo')
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    env:
+      SDK_NAME: openwrt-sdk-19.07.9-ar71xx-generic_gcc-7.5.0_musl.Linux-x86_64.tar.xz
+      SDK_SHA: e95f90fa7f3d19b0ad5351abe9e6becfc7ab29d0be0aaa3237a7a6834dc98992
+      TVH_SOURCE_SHA: 547f8bfaec9307d3ba59370159df792295593f59
+      PACKAGES_SHA: 8129d30e3653d84f28b3c6c8f4e37163e602f544
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install SDK host tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential gawk flex bison gettext git libncurses5-dev libncurses5 libtinfo5 libssl-dev python2 python3 python3-distutils unzip rsync zlib1g-dev file wget curl xz-utils patch diffutils ca-certificates
+          python2.7 -V
+          python3 -V
+      - name: Download verified OpenWrt 19.07.9 SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="$RUNNER_TEMP/buffalo-sdk"
+          mkdir -p "$sdk"
+          cd "$sdk"
+          for root in https://archive.openwrt.org https://downloads.openwrt.org; do
+            if curl -fL --retry 2 --connect-timeout 20 "$root/releases/19.07.9/targets/ar71xx/generic/$SDK_NAME" -o "$SDK_NAME" &&
+               printf '%s  %s\n' "$SDK_SHA" "$SDK_NAME" | sha256sum -c -; then
+              break
+            fi
+            rm -f "$SDK_NAME"
+          done
+          test -s "$SDK_NAME"
+          printf '%s  %s\n' "$SDK_SHA" "$SDK_NAME" | sha256sum -c -
+          tar -xJf "$SDK_NAME" --strip-components=1
+          rm "$SDK_NAME"
+          echo "SDK_DIR=$sdk" >> "$GITHUB_ENV"
+      - name: Fetch pinned legacy source and matching package feeds
+        shell: bash
+        run: |
+          set -euo pipefail
+          clone_commit() {
+            local url="$1" sha="$2" path="$3"
+            git init -q "$path"
+            git -C "$path" fetch --depth=1 "$url" "$sha"
+            git -C "$path" checkout -q --detach FETCH_HEAD
+            test "$(git -C "$path" rev-parse HEAD)" = "$sha"
+          }
+          tvh="$RUNNER_TEMP/tvh-legacy"
+          core="$RUNNER_TEMP/openwrt-19-core"
+          packages="$RUNNER_TEMP/openwrt-19-packages"
+          clone_commit https://github.com/tvheadend/tvheadend.git "$TVH_SOURCE_SHA" "$tvh"
+          git clone --depth=1 --branch v19.07.9 https://github.com/openwrt/openwrt.git "$core"
+          clone_commit https://github.com/openwrt/packages.git "$PACKAGES_SHA" "$packages"
+          echo "TVH_LEGACY_SOURCE=$tvh" >> "$GITHUB_ENV"
+          export TVH_LEGACY_SOURCE="$tvh"
+          cd "$SDK_DIR"
+          printf 'src-link base %s\nsrc-link packages %s\n' "$core" "$packages" > feeds.conf
+          ./scripts/feeds update base packages
+          ./scripts/feeds install libopenssl zlib libpcre2 libffi libiconv-full curl ca-bundle
+          mkdir -p package/tvheadend
+          cp -a "$GITHUB_WORKSPACE/openwrt/openwrt-19.07.9/." package/tvheadend/
+          cp -a "$GITHUB_WORKSPACE/openwrt/common/." package/tvheadend/files/
+          cat > .config <<'CONFIG'
+          # CONFIG_ALL is not set
+          # CONFIG_ALL_NONSHARED is not set
+          # CONFIG_ALL_KMODS is not set
+          # CONFIG_BUILD_NLS is not set
+          # CONFIG_AUTOREMOVE is not set
+          CONFIG_PACKAGE_tvheadend=m
+          CONFIG_PACKAGE_libopenssl=m
+          CONFIG_PACKAGE_zlib=m
+          CONFIG_PACKAGE_libpcre2=m
+          CONFIG_PACKAGE_libffi=m
+          CONFIG_PACKAGE_libiconv-full=m
+          CONFIG_PACKAGE_curl=m
+          CONFIG_PACKAGE_ca-bundle=m
+          CONFIG_LIBCURL_OPENSSL=y
+          CONFIG
+          make defconfig
+          grep -Fx '# CONFIG_AUTOREMOVE is not set' .config
+          for pkg in tvheadend libopenssl zlib libpcre2 libffi libiconv-full curl ca-bundle; do
+            grep -E "^CONFIG_PACKAGE_${pkg}=[my]$" .config
+          done
+      - name: Check EPG script and service
+        shell: bash
+        run: |
+          set -euo pipefail
+          script="$GITHUB_WORKSPACE/openwrt/common/tv_grab_file"
+          sh -n "$script"
+          sh -n "$GITHUB_WORKSPACE/openwrt/openwrt-19.07.9/files/tvheadend.init"
+          sh -n "$GITHUB_WORKSPACE/openwrt/openwrt-19.07.9/files/dvb.hotplug"
+          test "$(sh "$script" --description)" = Vietnamese_EPG
+          test "$(sh "$script" --version)" = 0.2
+          test "$(sh "$script" --capabilities)" = baseline
+          tmp="$(mktemp)"
+          printf '<tv></tv>\n' > "$tmp"
+          sh "$script" "$tmp" | cmp "$tmp" -
+          rm "$tmp"
+      - name: Verify en_US locale and WebUI fallback patch
+        shell: bash
+        run: |
+          set -euo pipefail
+          grep -F 'LANGUAGES=en_US LANGUAGES-DOC=en_US' "$GITHUB_WORKSPACE/openwrt/openwrt-19.07.9/Makefile"
+          grep -F 'tvheadend.toLocaleFormat = function()' "$GITHUB_WORKSPACE/openwrt/openwrt-19.07.9/patches/020-webui-empty-locale-fallback.patch"
+          grep -F 'return lang || tvheadend.language || undefined;' "$GITHUB_WORKSPACE/openwrt/openwrt-19.07.9/patches/020-webui-empty-locale-fallback.patch"
+      - name: Compile IPK with matching dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$SDK_DIR"
+          make -j2 package/compile V=s || make -j1 package/compile V=s
+          config="$(find build_dir/target-* -path '*/tvheadend-*/.config.mk' -print -quit)"
+          test -n "$config"
+          grep -Fx 'CONFIG_ATOMIC64 = no' "$config"
+          for flag in IPTV LINUXDVB MPEGTS_DVB BUNDLE ZLIB PCRE2; do
+            grep -E "^CONFIG_${flag}[[:space:]]*=[[:space:]]*yes$" "$config"
+          done
+          for flag in DVBSCAN SATIP_SERVER SATIP_CLIENT HDHOMERUN_CLIENT HDHOMERUN_SERVER HDHOMERUN_STATIC TIMESHIFT LIBAV FFMPEG_STATIC TRACE AVAHI TVHCSA VUE_BUILD VUE_CACHE; do
+            grep -E "^CONFIG_${flag}[[:space:]]*=[[:space:]]*no$" "$config"
+          done
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          cp "$config" "$GITHUB_WORKSPACE/dist/build-config.txt"
+      - name: Validate Big Endian MIPS IPK
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$SDK_DIR"
+          mapfile -t ipks < <(find bin/packages/mips_24kc -type f -name 'tvheadend_*_mips_24kc.ipk')
+          test "${#ipks[@]}" -eq 1
+          out="$GITHUB_WORKSPACE/dist"
+          cp "${ipks[0]}" "$out/"
+          tmp="$(mktemp -d)"
+          if ! tar -xf "${ipks[0]}" -C "$tmp"; then
+            (cd "$tmp"; ar x "$SDK_DIR/${ipks[0]}")
+          fi
+          mkdir "$tmp/control" "$tmp/data"
+          tar -xf "$tmp/control.tar.gz" -C "$tmp/control"
+          tar -xf "$tmp/data.tar.gz" -C "$tmp/data"
+          cat "$tmp/control/control" | tee "$out/package-control.txt"
+          grep -x 'Architecture: mips_24kc' "$tmp/control/control"
+          test -x "$tmp/data/usr/bin/tvheadend"
+          test -x "$tmp/data/usr/bin/tv_grab_file"
+          test -x "$tmp/data/etc/init.d/tvheadend"
+          test -x "$tmp/data/etc/hotplug.d/dvb/50-tvheadend"
+          cmp "$tmp/data/usr/bin/tv_grab_file" "$GITHUB_WORKSPACE/openwrt/common/tv_grab_file"
+          readelf -h "$tmp/data/usr/bin/tvheadend" | tee "$out/elf-header.txt"
+          grep -q 'big endian' "$out/elf-header.txt"
+          grep -q 'MIPS' "$out/elf-header.txt"
+          grep -q 'ELF32' "$out/elf-header.txt"
+          readelf -d "$tmp/data/usr/bin/tvheadend" | tee "$out/elf-dynamic.txt"
+          grep -q 'libssl.so.1.1' "$out/elf-dynamic.txt"
+          grep -q 'libiconv.so.2' "$out/elf-dynamic.txt"
+          if grep -Eq 'lib(avcodec|avformat|avutil|avfilter|swscale|swresample)' "$out/elf-dynamic.txt"; then exit 1; fi
+          wc -c "$tmp/data/usr/bin/tvheadend" "$out/"*.ipk | tee "$out/sizes.txt"
+          rm -rf "$tmp"
+          cd "$out"
+          sha256sum ./*.ipk > SHA256SUMS
+          printf 'Tvheadend: %s\nBuild recipe: %s\nSDK: %s\n' "$TVH_SOURCE_SHA" "$GITHUB_SHA" "$SDK_NAME" > source-commit.txt
+      - name: Collect OpenWrt 19.07.9 feed dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE/dist"
+          # tar and bzip2: config migration runs "tar -j", which BusyBox tar lacks.
+          python3 - package-control.txt tar bzip2 <<'PY'
+          import gzip, hashlib, sys, time, urllib.request
+          def fetch(url):
+              for attempt in range(3):
+                  try:
+                      return urllib.request.urlopen(url, timeout=60).read()
+                  except OSError:
+                      if attempt == 2:
+                          raise
+                      time.sleep(5)
+          root = "https://downloads.openwrt.org/releases/19.07.9"
+          feeds = [root + "/targets/ar71xx/generic/packages"] + [
+              root + "/packages/mips_24kc/" + f for f in ("base", "packages")]
+          skip = {"libc", "libgcc", "libgcc1"}
+          index, provides = {}, {}
+          for feed in feeds:
+              data = gzip.decompress(fetch(feed + "/Packages.gz")).decode()
+              for block in data.split("\n\n"):
+                  f = dict(l.split(": ", 1) for l in block.splitlines() if ": " in l and not l.startswith(" "))
+                  if "Package" in f:
+                      f["feed"] = feed
+                      index.setdefault(f["Package"], f)
+                      for v in f.get("Provides", "").split(","):
+                          if v.strip():
+                              provides.setdefault(v.strip().split(" ")[0], f["Package"])
+          def deps(text):
+              return [d.split("|")[0].strip().split(" ")[0] for d in text.split(",") if d.strip()]
+          control = dict(l.split(": ", 1) for l in open(sys.argv[1]).read().splitlines() if ": " in l)
+          todo, seen = deps(control["Depends"]) + sys.argv[2:], []
+          while todo:
+              name = todo.pop(0)
+              name = name if name in index else provides.get(name, name)
+              if name in skip or name in seen:
+                  continue
+              if name not in index:
+                  sys.exit("missing in 19.07.9 feeds: " + name)
+              seen.append(name)
+              todo += deps(index[name].get("Depends", ""))
+          with open("dependencies.txt", "w") as out:
+              for name in seen:
+                  f = index[name]
+                  blob = fetch(f["feed"] + "/" + f["Filename"])
+                  if hashlib.sha256(blob).hexdigest() != f["SHA256sum"]:
+                      sys.exit("checksum mismatch: " + f["Filename"])
+                  open(f["Filename"], "wb").write(blob)
+                  out.write("%s %s %s\n" % (name, f["Version"], f["Filename"]))
+          PY
+          cat dependencies.txt
+          for pkg in libpcre2 libffi libiconv-full2 tar bzip2; do grep -q "^$pkg " dependencies.txt; done
+          sha256sum ./*.ipk > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tvheadend-buffalo-legacy-lite-openwrt-19.07.9-mips_24kc
+          path: dist/
+          if-no-files-found: error
+  release:
+    name: Publish combined release
+    needs: [immortalwrt, buffalo]
+    if: >-
+      ${{ always() && !cancelled() && github.ref == 'refs/heads/build/openwrt' &&
+      ((inputs.target == 'all' && needs.immortalwrt.result == 'success' && needs.buffalo.result == 'success') ||
+       (inputs.target == 'immortalwrt' && needs.immortalwrt.result == 'success' && needs.buffalo.result == 'skipped') ||
+       (inputs.target == 'buffalo' && needs.buffalo.result == 'success' && needs.immortalwrt.result == 'skipped')) }}
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: tvheadend-*
+          path: artifacts
+          merge-multiple: false
+      - name: Package and publish selected targets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_TARGET: ${{ inputs.target }}
+        run: |
+          set -euo pipefail
+          mkdir -p release
+          out="$PWD/release"
+          pack() {
+            local artifact="$1" name="$2"
+            test -d "artifacts/$artifact"
+            (
+              cd "artifacts/$artifact"
+              sha256sum -c SHA256SUMS
+              zip -q -r "$out/$name.zip" .
+            )
+          }
+          if [[ "$BUILD_TARGET" == all || "$BUILD_TARGET" == immortalwrt ]]; then
+            pack tvheadend-iptv-lite-immortalwrt-23.05.6-mipsel_24kc tvheadend-immortalwrt-23.05.6-mipsel_24kc
+          fi
+          if [[ "$BUILD_TARGET" == all || "$BUILD_TARGET" == buffalo ]]; then
+            pack tvheadend-buffalo-legacy-lite-openwrt-19.07.9-mips_24kc tvheadend-openwrt-19.07.9-buffalo-mips_24kc
+          fi
+          cd "$out"
+          sha256sum ./*.zip > SHA256SUMS
+          tag="openwrt-lite-$(printf %.12s "$GITHUB_SHA")"
+          if [[ "$BUILD_TARGET" != all ]]; then tag="$tag-$BUILD_TARGET"; fi
+          cat > "$RUNNER_TEMP/release-notes.txt" <<'NOTES'
+          Tvheadend Lite: IPTV, USB DVB-T/T2, HTSP, classic English WebUI and Vietnamese_EPG v0.2 (HTTP/HTTPS/local XML via Extra arguments).
+          Extract only the ZIP matching your device; never mix architectures.
+          ImmortalWrt 23.05.6: XY-C5 / MT7621 / mipsel_24kc (little endian).
+          OpenWrt 19.07.9: Buffalo WZR-HP-AG300H / WZR-600DHP / ar71xx / mips_24kc (big endian). Includes matching feed dependencies, tar and bzip2.
+          Back up /etc/tvheadend and /etc/config/tvheadend before upgrading. On Buffalo, extract the ZIP and install using opkg install ./*.ipk from that directory. On XY-C5 use matching firmware feeds for dependencies.
+          USB tuners require matching kernel drivers and firmware. No transcoding, timeshift, SAT-IP or bundled DVB scan tables.
+          Legacy OpenWrt/OpenSSL are unsupported; restrict TCP ports 9981 and 9982 to trusted networks. Physical-router runtime not tested by CI.
+          NOTES
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$tag" ./*.zip SHA256SUMS --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$tag" ./*.zip SHA256SUMS --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Tvheadend OpenWrt / ImmortalWrt Lite ($BUILD_TARGET)" --notes-file "$RUNNER_TEMP/release-notes.txt" --prerelease
+          fi

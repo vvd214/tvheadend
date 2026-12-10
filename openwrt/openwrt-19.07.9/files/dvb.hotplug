@@ -1,0 +1,15 @@
+#!/bin/sh
+# Grant DVB access to tvheadend:dvb when the kernel/procd creates a node.
+case "$DEVNAME" in
+	dvb/adapter*/*) ;;
+	*) exit 0 ;;
+esac
+case "$ACTION" in
+	add)
+		[ -c "/dev/$DEVNAME" ] || exit 0
+		chgrp dvb "/dev/$DEVNAME" && chmod g+rw "/dev/$DEVNAME"
+		;;
+	remove)
+		rmdir "/dev/${DEVNAME%/*}" 2>/dev/null || :
+		;;
+esac
