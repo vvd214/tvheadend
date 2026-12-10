@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=tvheadend
 PKG_VERSION:=$(TVH_LITE_VERSION)
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 PKG_LICENSE:=GPL-3.0-or-later
 PKG_LICENSE_FILES:=LICENSE.md
 PKG_BUILD_PARALLEL:=1
@@ -67,11 +67,12 @@ define Package/tvheadend/conffiles
 endef
 
 define Package/tvheadend/install
-	$(INSTALL_DIR) $(1)/usr/bin $(1)/etc/init.d $(1)/etc/config
+	$(INSTALL_DIR) $(1)/usr/bin $(1)/etc/init.d $(1)/etc/config $(1)/etc/hotplug.d/dvb
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/build.linux/tvheadend $(1)/usr/bin/
 	$(INSTALL_BIN) ./files/tv_grab_file $(1)/usr/bin/tv_grab_file
 	$(INSTALL_BIN) ./files/tvheadend.init $(1)/etc/init.d/tvheadend
 	$(INSTALL_CONF) ./files/tvheadend.config $(1)/etc/config/tvheadend
+	$(INSTALL_BIN) ./files/dvb.hotplug $(1)/etc/hotplug.d/dvb/50-tvheadend
 endef
 
 $(eval $(call BuildPackage,tvheadend))

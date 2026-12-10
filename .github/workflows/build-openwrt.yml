@@ -130,7 +130,8 @@ jobs:
           printf '<tv></tv>\n' > "$tmp"
           sh "$script" "$tmp" | cmp "$tmp" -
           rm "$tmp"
-          sh -n "$GITHUB_WORKSPACE/openwrt/immortalwrt-23.05.6/files/tvheadend.init"
+          sh -n "$GITHUB_WORKSPACE/openwrt/common/tvheadend.init"
+          sh -n "$GITHUB_WORKSPACE/openwrt/common/dvb.hotplug"
       - name: Build IPK
         shell: bash
         run: |
@@ -171,7 +172,9 @@ jobs:
           test -x "$tmp/data/usr/bin/tvheadend"
           test -x "$tmp/data/etc/init.d/tvheadend"
           test -x "$tmp/data/usr/bin/tv_grab_file"
+          test -x "$tmp/data/etc/hotplug.d/dvb/50-tvheadend"
           cmp "$tmp/data/usr/bin/tv_grab_file" "$GITHUB_WORKSPACE/openwrt/common/tv_grab_file"
+          cmp "$tmp/data/etc/init.d/tvheadend" "$GITHUB_WORKSPACE/openwrt/common/tvheadend.init"
           wc -c "$tmp/data/usr/bin/tvheadend" "$out/"*.ipk | tee "$out/sizes.txt"
           readelf -h "$tmp/data/usr/bin/tvheadend" | tee "$out/elf-header.txt"
           grep -q 'little endian' "$out/elf-header.txt"
@@ -280,8 +283,8 @@ jobs:
           set -euo pipefail
           script="$GITHUB_WORKSPACE/openwrt/common/tv_grab_file"
           sh -n "$script"
-          sh -n "$GITHUB_WORKSPACE/openwrt/openwrt-19.07.9/files/tvheadend.init"
-          sh -n "$GITHUB_WORKSPACE/openwrt/openwrt-19.07.9/files/dvb.hotplug"
+          sh -n "$GITHUB_WORKSPACE/openwrt/common/tvheadend.init"
+          sh -n "$GITHUB_WORKSPACE/openwrt/common/dvb.hotplug"
           test "$(sh "$script" --description)" = Vietnamese_EPG
           test "$(sh "$script" --version)" = 0.2
           test "$(sh "$script" --capabilities)" = baseline
