@@ -365,17 +365,23 @@ jobs:
           # tar and bzip2: config migration runs "tar -j", which BusyBox tar lacks.
           python3 - package-control.txt tar bzip2 <<'PY'
           import gzip, hashlib, sys, time, urllib.request
-          def fetch(url):
-              for attempt in range(3):
-                  try:
-                      return urllib.request.urlopen(url, timeout=60).read()
-                  except OSError:
-                      if attempt == 2:
-                          raise
-                      time.sleep(5)
-          root = "https://downloads.openwrt.org/releases/19.07.9"
-          feeds = [root + "/targets/ar71xx/generic/packages"] + [
-              root + "/packages/mips_24kc/" + f for f in ("base", "packages")]
+          # Official OpenWrt mirrors; downloads.openwrt.org sometimes answers 503.
+          mirrors = ["https://downloads.openwrt.org", "https://archive.openwrt.org",
+                     "https://mirror-03.infra.openwrt.org"]
+          def fetch(path):
+              last = None
+              for attempt in range(4):
+                  for mirror in mirrors:
+                      url = mirror + "/releases/19.07.9/" + path
+                      try:
+                          return urllib.request.urlopen(url, timeout=60).read()
+                      except OSError as e:
+                          last = e
+                          print("retry: %s: %s" % (url, e), file=sys.stderr)
+                  time.sleep(15 * (attempt + 1))
+              raise last
+          feeds = ["targets/ar71xx/generic/packages"] + [
+              "packages/mips_24kc/" + f for f in ("base", "packages")]
           skip = {"libc", "libgcc", "libgcc1"}
           index, provides = {}, {}
           for feed in feeds:
