@@ -5,13 +5,6 @@ on:
   push:
     branches:
       - build/openwrt
-    paths:
-      - openwrt/**
-      - src/**
-      - support/**
-      - Makefile*
-      - configure
-      - .github/workflows/build-openwrt.yml
   workflow_dispatch:
     inputs:
       target:
